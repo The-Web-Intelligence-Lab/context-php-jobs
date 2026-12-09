@@ -23,8 +23,11 @@ final class ScrapeResponseFactory
     /**
      * @param array<string, mixed>|null $data
      */
-    public static function success(array|null $data, ?int $creditsRemaining = null): WebScrapeResponse
-    {
+    public static function success(
+        array|null $data,
+        ?int $creditsRemaining = null,
+        int $creditsConsumed = 1,
+    ): WebScrapeResponse {
         return WebScrapeResponse::with(
             bytes: Bytes::with(data: null, requested: false, success: null),
             cacheMetadata: CacheMetadata::with(ageMs: 0, status: 'miss'),
@@ -42,7 +45,7 @@ final class ScrapeResponseFactory
             url: 'https://8.8.8.8/jobs',
             keyMetadata: null === $creditsRemaining
                 ? null
-                : KeyMetadata::with(creditsConsumed: 1, creditsRemaining: $creditsRemaining),
+                : KeyMetadata::with(creditsConsumed: $creditsConsumed, creditsRemaining: $creditsRemaining),
         );
     }
 

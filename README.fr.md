@@ -47,25 +47,44 @@ use WIL\ContextJobs\ContextJobsClient;
 use WIL\ContextJobs\Export\DataExporter;
 
 $client = new ContextJobsClient();
-$jobs = $client->extractJobs('https://example.com/careers');
+$jobs = $client->extractJobs('https://example.com/careers'); // Une page d'offres connue
+$siteJobs = $client->extractJobsFromSite('https://www.emploi.cm/', maxPages: 10); // Map puis extraction
 
 (new DataExporter())->toFile($jobs, 'jobs.csv');
 (new DataExporter())->toFile($jobs, 'jobs.json');
 ```
 
 `extractJobs()` renvoie une liste de tableaux associatifs contenant notamment
-`title`, `company`, `location`, `description`, `date` et `link`. Les champs
-absents du site ne sont pas inventés.
+`title`, `company`, `location`, `description`, `date`, les champs de salaire et
+`link`. Les champs absents du site ne sont pas inventés.
 
 ### Périmètre des URL
 
 Le package n'est pas limité aux sites d'emploi listés plus bas et ne contient
 pas d'adaptateurs propres à un site. `extractJobs()` accepte toute URL HTTP(S)
-publique, mais analyse uniquement la page indiquée. Il faut fournir l'URL exacte
-d'une page de résultats ou d'offres : l'URL d'accueil seule ne permet pas de
-découvrir les pages d'offres ni de lancer une recherche. Le package n'expose pas
-encore de méthode de recherche web ou d'exploration de site. Les résultats
-dépendent du contenu de la page ; la pagination peut nécessiter plusieurs URL.
+publique et analyse uniquement cette page. `extractJobsFromSite()` accepte
+l'URL d'un site, demande à Context.dev de mapper les URL pertinentes, puis
+extrait les offres sur jusqu'à `maxPages` pages mappées. La valeur par défaut
+est 10 pages et le maximum 100. La recherche thématique par défaut peut être
+remplacée ; `urlRegex` et `excludeUrlRegex` permettent de filtrer les URL.
+
+La carte est un inventaire, pas une exploration exhaustive garantie : sans
+sitemap, Context.dev peut ne trouver que les liens de la page d'accueil. Une
+carte partielle déclenche un avertissement PHP. Vérifiez les résultats et
+ajustez le thème de recherche, les filtres ou la limite selon le site.
+
+La méthode de site effectue une extraction JSON par page mappée. Le mapping
+coûte 1 crédit, ou 2 avec la recherche thématique ; chaque extraction structurée
+coûte actuellement 5 crédits. Avec la recherche par défaut et 10 pages,
+prévoyez jusqu'à 52 crédits par appel. Réduisez `maxPages` pour les essais.
+
+```php
+$jobs = $client->extractJobsFromSite(
+    url: 'https://www.emploi.cm/',
+    maxPages: 5,
+    search: "offres d'emploi, job listings, vacancies",
+);
+```
 
 ## Sécurité des URL et des exports
 
@@ -143,6 +162,12 @@ une description complète du poste :
 | Welcome to the Jungle | 20 offres ; descriptions 20/20, mais les deux premières ne contenaient que le contrat et le télétravail ; salaires explicites 12/20 | `https://www.welcometothejungle.com/fr/pages/emploi-fonction-publique` |
 | Emploi.cm | 9 offres ; descriptions 9/9 ; salaires explicites 0/9 | `https://www.emploi.cm/` |
 | LinkedIn | Context.dev Web Search a renvoyé 5 URL publiques d'offres individuelles pour `site:linkedin.com/jobs/view/ inurl:jobs/view "Software Engineer" "United States"` ; l'extraction des pages n'a pas été testée. Les résultats peuvent être périmés. | Résultats de recherche publics uniquement ; aucune page privée consultée. |
+
+Le flux de mapping a également été testé sur Emploi.cm : 3 pages mappées ont
+renvoyé 8 offres. L'API a marqué la carte comme partielle ; ce résultat ne
+représente donc pas un décompte exhaustif du site. Les offres échantillonnées
+contenaient une description et aucun salaire indiqué ; l'appel a consommé
+17 crédits.
 
 Un premier test de la page générique `/fr/jobs` de Welcome to the Jungle n'a
 renvoyé aucune offre. Les deux salaires vérifiés sur la page catégorie

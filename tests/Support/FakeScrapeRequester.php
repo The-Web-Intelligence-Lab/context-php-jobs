@@ -12,9 +12,13 @@ final class FakeScrapeRequester implements ScrapeRequesterInterface
     /** @var list<array{url: string, schema: array<string, mixed>, instructions: string, includeMarkdown: bool, options: array<string, mixed>|null}> */
     public array $calls = [];
 
+    /**
+     * @param list<WebScrapeResponse> $responses
+     */
     public function __construct(
         private readonly WebScrapeResponse $response,
         private readonly ?\Throwable $failure = null,
+        private readonly array $responses = [],
     ) {}
 
     public function scrape(
@@ -36,6 +40,6 @@ final class FakeScrapeRequester implements ScrapeRequesterInterface
             throw $this->failure;
         }
 
-        return $this->response;
+        return $this->responses[\count($this->calls) - 1] ?? $this->response;
     }
 }

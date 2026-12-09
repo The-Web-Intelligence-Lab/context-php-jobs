@@ -15,6 +15,8 @@ use WIL\ContextJobs\Quota\QuotaTracker;
 use WIL\ContextJobs\Security\ContentSanitizer;
 use WIL\ContextJobs\Security\UrlValidator;
 use WIL\ContextJobs\Transport\ScrapeRequesterInterface;
+use WIL\ContextJobs\Transport\SiteMapRequesterInterface;
+use WIL\ContextJobs\Transport\SdkSiteMapRequester;
 use WIL\ContextJobs\Transport\SdkScrapeRequester;
 
 /**
@@ -33,6 +35,8 @@ use WIL\ContextJobs\Transport\SdkScrapeRequester;
 final class ContextJobsClient
 {
     private readonly ScrapeRequesterInterface $requester;
+
+    private readonly ?SiteMapRequesterInterface $siteMapRequester;
 
     private readonly UrlValidator $urlValidator;
 
@@ -78,6 +82,22 @@ final class ContextJobsClient
                             'type' => ['string', 'null'],
                             'description' => 'Publication or posting date, normalized to ISO 8601 (YYYY-MM-DD) when possible.',
                         ],
+                        'salary_min' => [
+                            'type' => ['number', 'null'],
+                            'description' => 'Minimum stated salary as a number, without currency or period.',
+                        ],
+                        'salary_max' => [
+                            'type' => ['number', 'null'],
+                            'description' => 'Maximum stated salary as a number, without currency or period.',
+                        ],
+                        'salary_currency' => [
+                            'type' => ['string', 'null'],
+                            'description' => 'Stated salary currency, preferably as an ISO 4217 code.',
+                        ],
+                        'salary_period' => [
+                            'type' => ['string', 'null'],
+                            'description' => 'Stated salary period, such as hour, month, or year.',
+                        ],
                         'link' => [
                             'type' => ['string', 'null'],
                             'description' => 'Absolute URL to the full job posting.',
@@ -89,6 +109,10 @@ final class ContextJobsClient
         ],
         'required' => ['jobs'],
     ];
+
+    public const DEFAULT_SITE_MAP_SEARCH = "job listings, job offers, vacancies, open positions, offres d'emploi";
+
+    public const MAX_PAGES_PER_SITE = 100;
 
     /**
      * Extra guidance sent alongside the schema to improve extraction quality.
@@ -106,12 +130,14 @@ TXT;
      * @param string|null $apiKey API key used when the SDK client is created.
      * @param array<string, list<string>> $securityConfig
      * @param ScrapeRequesterInterface|null $requester Optional requester for testing or custom transports.
+     * @param SiteMapRequesterInterface|null $siteMapRequester Optional site mapper for testing or custom transports.
      */
     public function __construct(
         ?Client $sdk = null,
         ?string $apiKey = null,
         array $securityConfig = [],
         ?ScrapeRequesterInterface $requester = null,
+        ?SiteMapRequesterInterface $siteMapRequester = null,
         ?QuotaTracker $quotaTracker = null,
         bool $blockOnLowQuota = false,
     ) {
@@ -129,7 +155,20 @@ TXT;
             }
         }
 
-        $this->requester = $requester ?? new SdkScrapeRequester($sdk ?? new Client(apiKey: $apiKey));
+        $client = $sdk;
+
+        if (null === $requester) {
+            $client ??= new Client(apiKey: $apiKey);
+            $this->requester = new SdkScrapeRequester($client);
+        } else {
+            $this->requester = $requester;
+        }
+
+        $this->siteMapRequester = $siteMapRequester ?? (
+            null === $requester
+                ? new SdkSiteMapRequester($client)
+                : null
+        );
         $this->urlValidator = new UrlValidator(
             allowedHosts: self::configuredHosts($securityConfig, 'allowList'),
             blockedHosts: self::configuredHosts($securityConfig, 'denyList'),
@@ -159,6 +198,10 @@ TXT;
      *     location?: string|null,
      *     description?: string|null,
      *     date?: string|null,
+     *     salary_min?: int|float|null,
+     *     salary_max?: int|float|null,
+     *     salary_currency?: string|null,
+     *     salary_period?: string|null,
      *     link?: string|null,
      * }>
      *
@@ -181,6 +224,151 @@ TXT;
         );
 
         return self::parseJobsFrom($response, $url);
+    }
+
+    /**
+     * Maps a public site and extracts jobs from up to $maxPages mapped URLs.
+     *
+     * @param string               $url             Public site URL; only its host is used for mapping.
+     * @param int                  $maxPages        Maximum number of mapped pages to scrape (1-100).
+     * @param string|null          $search          Topic used to rank mapped URLs; mapping with a search costs extra credits.
+     * @param string|null          $urlRegex        Optional RE2-compatible URL filter.
+     * @param string|null          $excludeUrlRegex Optional RE2-compatible URL exclusion.
+     * @param array<string, mixed> $schema          Optional JSON Schema for job data.
+     * @param string|null          $instructions    Optional extraction guidance.
+     *
+     * @return list<array<string, mixed>>
+     *
+     * @throws InvalidUrlException       When the site or a mapped URL is not a valid public HTTP(S) URL.
+     * @throws \InvalidArgumentException When a page limit, search topic, or URL pattern is invalid.
+     * @throws \LogicException            When no site mapper is configured.
+     * @throws QuotaExceededException    When the known quota cannot cover the mapping or page extractions.
+     * @throws RateLimitedException      When rate limiting is active or the API returns HTTP 429.
+     * @throws ExtractionFailedException When mapping or JSON extraction fails.
+     */
+    public function extractJobsFromSite(
+        string $url,
+        int $maxPages = 10,
+        ?string $search = self::DEFAULT_SITE_MAP_SEARCH,
+        ?string $urlRegex = null,
+        ?string $excludeUrlRegex = null,
+        array $schema = self::DEFAULT_JOB_SCHEMA,
+        ?string $instructions = null,
+    ): array {
+        if ($maxPages < 1 || $maxPages > self::MAX_PAGES_PER_SITE) {
+            throw new \InvalidArgumentException(\sprintf(
+                'maxPages must be between 1 and %d.',
+                self::MAX_PAGES_PER_SITE,
+            ));
+        }
+
+        if (null !== $search && (strlen($search) < 2 || strlen($search) > 200)) {
+            throw new \InvalidArgumentException('search must contain between 2 and 200 characters.');
+        }
+
+        foreach (['urlRegex' => $urlRegex, 'excludeUrlRegex' => $excludeUrlRegex] as $name => $pattern) {
+            if (null !== $pattern && strlen($pattern) > 256) {
+                throw new \InvalidArgumentException(\sprintf('%s must not exceed 256 characters.', $name));
+            }
+        }
+
+        if (null === $this->siteMapRequester) {
+            throw new \LogicException('Site mapping requires the SDK client or a SiteMapRequesterInterface.');
+        }
+
+        $url = $this->urlValidator->validate($url);
+        $domain = parse_url($url, PHP_URL_HOST);
+
+        if (!\is_string($domain) || '' === $domain) {
+            throw new InvalidUrlException('The site URL must contain a valid host.');
+        }
+
+        $this->assertQuotaAvailable(null === $search ? 1 : 2);
+
+        try {
+            $response = $this->siteMapRequester->mapUrls(
+                domain: $domain,
+                maxLinks: $maxPages,
+                search: $search,
+                urlRegex: $urlRegex,
+                excludeUrlRegex: $excludeUrlRegex,
+            );
+        } catch (APIException $e) {
+            $this->throwApiException($e, $url, 'site map');
+        }
+
+        $this->quotaTracker->observe($response->keyMetadata);
+
+        $pageUrls = [];
+
+        foreach ($response->urls as $mappedPage) {
+            $mappedUrl = $this->urlValidator->validate($mappedPage->url);
+            $mappedHost = parse_url($mappedUrl, PHP_URL_HOST);
+
+            if (!\is_string($mappedHost) || !self::sameSiteHost($domain, $mappedHost)) {
+                throw new ExtractionFailedException(\sprintf(
+                    'Context.dev returned a URL outside the mapped site "%s".',
+                    self::safeUrlLabel($url),
+                ));
+            }
+
+            $pageUrls[$mappedUrl] = true;
+
+            if (\count($pageUrls) >= $maxPages) {
+                break;
+            }
+        }
+
+        if ([] === $pageUrls) {
+            throw new ExtractionFailedException(\sprintf(
+                'Context.dev did not find any pages on "%s".',
+                self::safeUrlLabel($url),
+            ));
+        }
+
+        if (true === $response->partial) {
+            \trigger_error(
+                \sprintf('Context.dev returned a partial URL map for "%s"; extraction may be incomplete.', self::safeUrlLabel($url)),
+                E_USER_WARNING,
+            );
+        }
+
+        $this->assertQuotaAvailable(\count($pageUrls) * QuotaTracker::ESTIMATED_CREDITS_PER_REQUEST);
+
+        $jobsByIdentity = [];
+
+        foreach (array_keys($pageUrls) as $pageUrl) {
+            $pageJobs = $this->extractJobs(
+                url: $pageUrl,
+                schema: $schema,
+                instructions: $instructions,
+            );
+            $singleJobPage = 1 === \count($pageJobs);
+
+            foreach ($pageJobs as $job) {
+                $jobLink = $job['link'] ?? null;
+
+                if ($singleJobPage && (!\is_string($jobLink) || '' === \trim($jobLink))) {
+                    $job['link'] = $pageUrl;
+                }
+
+                $identity = self::jobIdentity($job);
+
+                if (!isset($jobsByIdentity[$identity])) {
+                    $jobsByIdentity[$identity] = $job;
+
+                    continue;
+                }
+
+                foreach ($job as $field => $value) {
+                    if (null !== $value && '' !== $value) {
+                        $jobsByIdentity[$identity][$field] = $value;
+                    }
+                }
+            }
+        }
+
+        return array_values($jobsByIdentity);
     }
 
     /**
@@ -217,30 +405,7 @@ TXT;
 
             return $response;
         } catch (APIException $e) {
-            $status = $e->status ?? $e->response?->getStatusCode() ?? $e->getCode();
-
-            if (429 === $status) {
-                $this->quotaTracker->noteRateLimited($e->response?->getHeaderLine('Retry-After'));
-
-                throw new RateLimitedException(
-                    \sprintf(
-                        'Context.dev rate limit reached. Retry after %.1f seconds.',
-                        $this->quotaTracker->waitSeconds(),
-                    ),
-                    $this->quotaTracker->waitSeconds(),
-                    $e,
-                );
-            }
-
-            throw new ExtractionFailedException(
-                \sprintf(
-                    'Context.dev scrape failed for "%s": %s',
-                    self::safeUrlLabel($url),
-                    ContentSanitizer::redactSecrets($e->getMessage()),
-                ),
-                (int) $status,
-                $e,
-            );
+            $this->throwApiException($e, $url, 'scrape');
         }
     }
 
@@ -320,13 +485,17 @@ TXT;
         return $validatedHosts;
     }
 
-    private function assertQuotaAvailable(): void
+    private function assertQuotaAvailable(int $creditsRequired = QuotaTracker::ESTIMATED_CREDITS_PER_REQUEST): void
     {
         $remaining = $this->quotaTracker->remaining();
 
-        if ($this->quotaTracker->isExhausted() || ($this->blockOnLowQuota && $this->quotaTracker->isLow())) {
+        if ($this->quotaTracker->isExhausted($creditsRequired) || ($this->blockOnLowQuota && $this->quotaTracker->isLow())) {
             throw new QuotaExceededException(
-                \sprintf('Context.dev quota is insufficient. Credits remaining: %d.', $remaining ?? 0),
+                \sprintf(
+                    'Context.dev quota cannot cover the estimated %d-credit operation. Credits remaining: %d.',
+                    $creditsRequired,
+                    $remaining ?? 0,
+                ),
                 $remaining,
             );
         }
@@ -339,6 +508,66 @@ TXT;
                 $waitSeconds,
             );
         }
+    }
+
+    private function throwApiException(APIException $exception, string $url, string $operation): never
+    {
+        $status = $exception->status ?? $exception->response?->getStatusCode() ?? $exception->getCode();
+
+        if (429 === $status) {
+            $this->quotaTracker->noteRateLimited($exception->response?->getHeaderLine('Retry-After'));
+
+            throw new RateLimitedException(
+                \sprintf(
+                    'Context.dev rate limit reached during %s. Retry after %.1f seconds.',
+                    $operation,
+                    $this->quotaTracker->waitSeconds(),
+                ),
+                $this->quotaTracker->waitSeconds(),
+                $exception,
+            );
+        }
+
+        throw new ExtractionFailedException(
+            \sprintf(
+                'Context.dev %s failed for "%s": %s',
+                $operation,
+                self::safeUrlLabel($url),
+                ContentSanitizer::redactSecrets($exception->getMessage()),
+            ),
+            (int) $status,
+            $exception,
+        );
+    }
+
+    private static function sameSiteHost(string $first, string $second): bool
+    {
+        $normalize = static fn(string $host): string => str_starts_with(strtolower($host), 'www.')
+            ? substr(strtolower($host), 4)
+            : strtolower($host);
+
+        return $normalize($first) === $normalize($second);
+    }
+
+    /**
+     * @param array<string, mixed> $job
+     */
+    private static function jobIdentity(array $job): string
+    {
+        $link = $job['link'] ?? null;
+
+        if (\is_string($link) && '' !== \trim($link)) {
+            return 'link:' . strtolower(rtrim($link, '/'));
+        }
+
+        $identity = [];
+
+        foreach (['title', 'company', 'location'] as $field) {
+            $value = $job[$field] ?? null;
+            $identity[] = \is_string($value) ? strtolower(trim($value)) : '';
+        }
+
+        return 'details:' . implode('|', $identity);
     }
 
     private static function safeUrlLabel(string $url): string

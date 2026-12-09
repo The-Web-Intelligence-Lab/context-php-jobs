@@ -20,8 +20,8 @@ namespace WIL\ContextJobs\Quota;
  */
 final class QuotaTracker
 {
-    /** Estimated credits consumed per standard scrape request (used for pre-flight warnings). */
-    public const ESTIMATED_CREDITS_PER_REQUEST = 1;
+    /** Estimated credits consumed by one structured JSON extraction. */
+    public const ESTIMATED_CREDITS_PER_REQUEST = 5;
 
     private ?int $creditsRemaining = null;
 
@@ -124,10 +124,10 @@ final class QuotaTracker
     /**
      * True when the known balance cannot even cover one more estimated request.
      */
-    public function isExhausted(): bool
+    public function isExhausted(int $creditsRequired = self::ESTIMATED_CREDITS_PER_REQUEST): bool
     {
         return null !== $this->creditsRemaining
-            && $this->creditsRemaining < self::ESTIMATED_CREDITS_PER_REQUEST;
+            && $this->creditsRemaining < $creditsRequired;
     }
 
     /**

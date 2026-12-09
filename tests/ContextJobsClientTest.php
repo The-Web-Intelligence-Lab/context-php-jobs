@@ -16,6 +16,8 @@ use WIL\ContextJobs\Exception\QuotaExceededException;
 use WIL\ContextJobs\Exception\RateLimitedException;
 use WIL\ContextJobs\Quota\QuotaTracker;
 use WIL\ContextJobs\Tests\Support\FakeScrapeRequester;
+use WIL\ContextJobs\Tests\Support\FakeSiteMapRequester;
+use WIL\ContextJobs\Tests\Support\MapResponseFactory;
 use WIL\ContextJobs\Tests\Support\ScrapeResponseFactory;
 
 final class ContextJobsClientTest extends TestCase
@@ -62,6 +64,132 @@ final class ContextJobsClientTest extends TestCase
         self::assertSame(5, $client->getQuotaTracker()->remaining());
         self::assertCount(1, $warnings);
         self::assertSame('https://8.8.8.8/jobs', $requester->calls[0]['url']);
+    }
+
+    public function testExtractJobsFromSiteMapsAndScrapesSeveralPages(): void
+    {
+        $firstPage = ScrapeResponseFactory::success(
+            data: ['jobs' => [[
+                'title' => 'Senior Engineer',
+                'company' => 'Acme',
+                'link' => 'https://8.8.8.8/jobs/1',
+            ]]],
+            creditsRemaining: 43,
+            creditsConsumed: 5,
+        );
+        $secondPage = ScrapeResponseFactory::success(
+            data: ['jobs' => [
+                [
+                    'title' => 'Senior Engineer',
+                    'company' => 'Acme',
+                    'link' => 'https://8.8.8.8/jobs/1',
+                    'description' => 'A detailed role description.',
+                ],
+                [
+                    'title' => 'Data Engineer',
+                    'company' => 'Example Inc.',
+                    'link' => 'https://8.8.8.8/jobs/2',
+                ],
+            ]],
+            creditsRemaining: 38,
+            creditsConsumed: 5,
+        );
+        $scrapeRequester = new FakeScrapeRequester(
+            response: $firstPage,
+            responses: [$firstPage, $secondPage],
+        );
+        $mapRequester = new FakeSiteMapRequester(MapResponseFactory::success(
+            urls: ['https://8.8.8.8/jobs/1', 'https://8.8.8.8/jobs/2'],
+            creditsRemaining: 48,
+            creditsConsumed: 2,
+        ));
+        $client = new ContextJobsClient(
+            requester: $scrapeRequester,
+            siteMapRequester: $mapRequester,
+        );
+
+        $jobs = $client->extractJobsFromSite(
+            url: 'https://8.8.8.8/',
+            maxPages: 2,
+            search: 'software engineering jobs',
+            urlRegex: '/jobs/',
+            excludeUrlRegex: '/archive/',
+        );
+
+        self::assertCount(2, $jobs);
+        self::assertSame('A detailed role description.', $jobs[0]['description']);
+        self::assertSame('8.8.8.8', $mapRequester->calls[0]['domain']);
+        self::assertSame(2, $mapRequester->calls[0]['maxLinks']);
+        self::assertSame('software engineering jobs', $mapRequester->calls[0]['search']);
+        self::assertSame('/jobs/', $mapRequester->calls[0]['urlRegex']);
+        self::assertSame('/archive/', $mapRequester->calls[0]['excludeUrlRegex']);
+        self::assertSame([
+            'https://8.8.8.8/jobs/1',
+            'https://8.8.8.8/jobs/2',
+        ], array_column($scrapeRequester->calls, 'url'));
+        self::assertSame(
+            ['number', 'null'],
+            $scrapeRequester->calls[0]['schema']['properties']['jobs']['items']['properties']['salary_min']['type'],
+        );
+        self::assertSame(38, $client->getQuotaTracker()->remaining());
+        self::assertSame(12, $client->getQuotaTracker()->snapshot()['creditsConsumed']);
+    }
+
+    public function testExtractJobsFromSiteRejectsMappedUrlsOutsideTheSite(): void
+    {
+        $scrapeRequester = new FakeScrapeRequester(ScrapeResponseFactory::success(data: ['jobs' => []]));
+        $mapRequester = new FakeSiteMapRequester(MapResponseFactory::success(
+            urls: ['https://1.1.1.1/jobs/'],
+        ));
+        $client = new ContextJobsClient(
+            requester: $scrapeRequester,
+            siteMapRequester: $mapRequester,
+        );
+
+        $this->expectException(ExtractionFailedException::class);
+        $client->extractJobsFromSite('https://8.8.8.8/');
+    }
+
+    public function testExtractJobsFromSiteChecksTheWholePageBudgetBeforeScraping(): void
+    {
+        $scrapeRequester = new FakeScrapeRequester(ScrapeResponseFactory::success(data: ['jobs' => []]));
+        $mapRequester = new FakeSiteMapRequester(MapResponseFactory::success(
+            urls: ['https://8.8.8.8/jobs/1', 'https://8.8.8.8/jobs/2'],
+            creditsRemaining: 9,
+            creditsConsumed: 2,
+        ));
+        $tracker = new QuotaTracker();
+        $tracker->observe(['creditsConsumed' => 0, 'creditsRemaining' => 11]);
+        $client = new ContextJobsClient(
+            requester: $scrapeRequester,
+            siteMapRequester: $mapRequester,
+            quotaTracker: $tracker,
+        );
+
+        try {
+            $client->extractJobsFromSite('https://8.8.8.8/', maxPages: 2);
+            self::fail('Expected the page-extraction budget check to prevent scraping.');
+        } catch (QuotaExceededException) {
+            self::assertCount(0, $scrapeRequester->calls);
+        }
+
+        self::assertCount(0, $scrapeRequester->calls);
+    }
+
+    public function testExtractJobsFromSiteRejectsInvalidPageLimitBeforeMapping(): void
+    {
+        $mapRequester = new FakeSiteMapRequester(MapResponseFactory::success(urls: []));
+        $client = new ContextJobsClient(
+            requester: new FakeScrapeRequester(ScrapeResponseFactory::success(data: ['jobs' => []])),
+            siteMapRequester: $mapRequester,
+        );
+
+        try {
+            $client->extractJobsFromSite('https://8.8.8.8/', maxPages: 0);
+            self::fail('Expected an invalid page limit to be rejected.');
+        } catch (\InvalidArgumentException) {
+            self::assertCount(0, $mapRequester->calls);
+        }
     }
 
     public function testForwardsSchemaInstructionsAndMarkdownOption(): void

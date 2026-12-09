@@ -83,18 +83,22 @@ use WIL\ContextJobs\ContextJobsClient;
 use WIL\ContextJobs\Export\DataExporter;
 
 $client   = new ContextJobsClient(); // reads CONTEXT_DEV_API_KEY
-$jobs     = $client->extractJobs(url: 'https://example.com/careers');
+$jobs     = $client->extractJobs(url: 'https://example.com/careers'); // one known listings page
+$siteJobs = $client->extractJobsFromSite(url: 'https://www.emploi.cm/', maxPages: 10); // map, then scrape
 $exporter = new DataExporter();
 
 // $jobs is a list of associative arrays:
 // [
 //   ['title' => 'Senior Backend Engineer', 'company' => 'Acme', 'location' => 'Remote (EU)',
-//    'description' => '...', 'date' => '2026-12-01', 'link' => 'https://example.com/jobs/42'],
+//    'description' => '...', 'date' => '2026-12-01', 'salary_min' => 100000,
+//    'salary_max' => 130000, 'salary_currency' => 'USD', 'salary_period' => 'year',
+//    'link' => 'https://example.com/jobs/42'],
 //   ...
 // ]
 
 $exporter->toFile($jobs, 'jobs.csv');   // CSV with header + UTF-8 BOM (Excel-friendly)
 $exporter->toFile($jobs, 'jobs.json');  // pretty-printed JSON
+$exporter->toFile($siteJobs, 'site-jobs.json');
 ```
 
 Extracted fields are sanitized before they are returned. CSV export also
@@ -111,12 +115,29 @@ $exporter = new DataExporter(new ExportPathGuard(__DIR__.'/exports'));
 ### Input scope
 
 The package is not limited to the job boards listed below and has no
-site-specific adapters. `extractJobs()` accepts any public HTTP(S) URL, but it
-analyzes only the page at that URL. Pass the exact job-listing or search-results
-page; passing only a site's home page does not discover job pages or search for
-openings. This package does not currently expose a web-search or site-crawling
-method. Results depend on the page content, and pagination may require separate
-URLs.
+site-specific adapters. `extractJobs()` accepts any public HTTP(S) URL and
+analyzes only that page. `extractJobsFromSite()` accepts a site URL, asks
+Context.dev to map relevant URLs, then extracts jobs from up to `maxPages`
+mapped pages. The default is 10 pages; the maximum is 100. Its default topic
+search can be replaced, and `urlRegex` / `excludeUrlRegex` can narrow the URLs.
+
+Mapping is an inventory, not a guaranteed exhaustive crawl: if a site has no
+sitemap, Context.dev may only find links from its homepage. A partial map emits
+a PHP warning. Check the returned results and tune the topic, URL filters, or
+page limit for each site.
+
+The site method performs one JSON scrape per mapped page. Mapping costs 1
+credit, or 2 when topic search is enabled; each structured extraction currently
+costs 5 credits. With the default topic search and 10 pages, budget up to 52
+credits per call. Set a smaller `maxPages` when testing.
+
+```php
+$jobs = $client->extractJobsFromSite(
+    url: 'https://www.emploi.cm/',
+    maxPages: 5,
+    search: "offres d'emploi, job listings, vacancies",
+);
+```
 
 ### Quota and rate limits
 
@@ -224,6 +245,11 @@ run; non-empty descriptions are not necessarily full job descriptions:
 | Welcome to the Jungle | 20 records; descriptions 20/20, but the first two were only contract/remote labels; explicit salaries 12/20 | `https://www.welcometothejungle.com/fr/pages/emploi-fonction-publique` |
 | Emploi.cm | 9 records; descriptions 9/9; explicit salaries 0/9 | `https://www.emploi.cm/` |
 | LinkedIn | Context.dev Web Search returned 5 publicly indexed individual job URLs for `site:linkedin.com/jobs/view/ inurl:jobs/view "Software Engineer" "United States"`; listing extraction was not tested. Search results may be stale. | Public search results only; no private pages were accessed. |
+
+The site-mapping flow was also tested on Emploi.cm: 3 mapped pages returned 8
+job records. The API marked the map partial, so this is not an exhaustive site
+count. The sampled records had descriptions and no stated salary; the run used
+17 credits.
 
 An earlier test of Welcome to the Jungle's generic `/fr/jobs` page returned no
 records. The two salary ranges sampled on the category page matched its visible
