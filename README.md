@@ -199,15 +199,19 @@ try {
 
 ## Supported Sites
 
-Smoke-test results from December 9, 2026. These results cover one public URL
-per site and do not guarantee results for other pages:
+Field-level smoke-test results from December 9, 2026. Results vary by URL and
+run; non-empty descriptions are not necessarily full job descriptions:
 
 | Site | Result | Tested URL |
 | ---- | ------ | ---------- |
-| Indeed | 46 job records extracted | `https://www.indeed.com/q-Software-Engineer-Remote-jobs.html` |
-| Welcome to the Jungle | 0 job records extracted | `https://www.welcometothejungle.com/fr/jobs` |
-| Emploi.cm | 9 job records extracted | `https://www.emploi.cm/` |
+| Indeed | 15 records; descriptions 15/15; explicit salaries 14/15 | `https://www.indeed.com/q-Software-Engineer-Remote-jobs.html` |
+| Welcome to the Jungle | 20 records; descriptions 20/20, but the first two were only contract/remote labels; explicit salaries 12/20 | `https://www.welcometothejungle.com/fr/pages/emploi-fonction-publique` |
+| Emploi.cm | 9 records; descriptions 9/9; explicit salaries 0/9 | `https://www.emploi.cm/` |
 | LinkedIn | Not tested | Automated scraping is prohibited by its Terms of Service; use official APIs instead. |
+
+An earlier test of Welcome to the Jungle's generic `/fr/jobs` page returned no
+records. The two salary ranges sampled on the category page matched its visible
+listing text. Salary values are not independently validated for every result.
 
 Always review the target site's Terms of Service and applicable laws (e.g. GDPR
 for personal data) before scraping, and keep request rates reasonable.

@@ -117,16 +117,21 @@ est de 80 %.
 
 ## Sites testés
 
-Résultats de tests ponctuels effectués le 9 décembre 2026. Une seule URL
-publique a été testée par site ; ces résultats ne garantissent pas le
-fonctionnement sur d'autres pages :
+Résultats de tests des champs effectués le 9 décembre 2026. Les résultats
+varient selon l'URL et l'appel ; une description non vide n'est pas forcément
+une description complète du poste :
 
 | Site | Résultat | URL testée |
 | ---- | -------- | ---------- |
-| Indeed | 46 offres extraites | `https://www.indeed.com/q-Software-Engineer-Remote-jobs.html` |
-| Welcome to the Jungle | 0 offre extraite | `https://www.welcometothejungle.com/fr/jobs` |
-| Emploi.cm | 9 offres extraites | `https://www.emploi.cm/` |
+| Indeed | 15 offres ; descriptions 15/15 ; salaires explicites 14/15 | `https://www.indeed.com/q-Software-Engineer-Remote-jobs.html` |
+| Welcome to the Jungle | 20 offres ; descriptions 20/20, mais les deux premières ne contenaient que le contrat et le télétravail ; salaires explicites 12/20 | `https://www.welcometothejungle.com/fr/pages/emploi-fonction-publique` |
+| Emploi.cm | 9 offres ; descriptions 9/9 ; salaires explicites 0/9 | `https://www.emploi.cm/` |
 | LinkedIn | Non testé | Le scraping automatisé est interdit par ses conditions d'utilisation ; privilégiez ses API officielles. |
+
+Un premier test de la page générique `/fr/jobs` de Welcome to the Jungle n'a
+renvoyé aucune offre. Les deux salaires vérifiés sur la page catégorie
+correspondaient aux montants affichés. Les autres montants n'ont pas été
+vérifiés individuellement.
 
 ## Avertissement
 
