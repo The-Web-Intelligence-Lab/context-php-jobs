@@ -62,6 +62,9 @@ page. Plans and pricing may change; see the
 [Create an account with my referral link](https://link.context.dev/davis-jerry?discount=DAVIS25OFF):
 25% off for six months.
 
+**Acknowledgement:** Context.dev provided the API credits used for development
+and testing through its Ambassador Program.
+
 You can restrict target hosts with `allowList` and `denyList`. By default, the
 client permits public HTTP(S) hosts and rejects private or reserved addresses:
 

@@ -38,6 +38,9 @@ Les offres et tarifs pouvant évoluer, consultez la
 [Créer un compte avec mon lien](https://link.context.dev/davis-jerry?discount=DAVIS25OFF) :
 25 % de réduction pendant six mois.
 
+**Remerciement :** Context.dev a fourni les crédits API utilisés pour le
+développement et les tests dans le cadre de son programme ambassadeur.
+
 ## Démarrage rapide
 
 ```php
