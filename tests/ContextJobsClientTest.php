@@ -1,0 +1,203 @@
+<?php
+
+declare(strict_types=1);
+
+namespace WIL\ContextJobs\Tests;
+
+use ContextDev\Core\Exceptions\APIStatusException;
+use ContextDev\Client;
+use GuzzleHttp\Psr7\Request;
+use GuzzleHttp\Psr7\Response;
+use PHPUnit\Framework\TestCase;
+use WIL\ContextJobs\ContextJobsClient;
+use WIL\ContextJobs\Exception\ExtractionFailedException;
+use WIL\ContextJobs\Exception\InvalidUrlException;
+use WIL\ContextJobs\Exception\QuotaExceededException;
+use WIL\ContextJobs\Exception\RateLimitedException;
+use WIL\ContextJobs\Quota\QuotaTracker;
+use WIL\ContextJobs\Tests\Support\FakeScrapeRequester;
+use WIL\ContextJobs\Tests\Support\ScrapeResponseFactory;
+
+final class ContextJobsClientTest extends TestCase
+{
+    public function testCanConstructTheSdkClientWithAnApiKey(): void
+    {
+        $client = new ContextJobsClient(apiKey: 'test-key');
+
+        self::assertNull($client->getQuotaTracker()->remaining());
+    }
+
+    public function testKeepsSupportForInjectingTheOfficialSdkClient(): void
+    {
+        $sdk = new Client(apiKey: 'test-key');
+        $client = new ContextJobsClient(sdk: $sdk);
+
+        self::assertNull($client->getQuotaTracker()->remaining());
+    }
+
+    public function testExtractJobsValidatesTracksQuotaAndSanitizesContent(): void
+    {
+        $requester = new FakeScrapeRequester(ScrapeResponseFactory::success(
+            data: ['jobs' => [[
+                'title' => '=SUM(1,2)',
+                'company' => 'Acme',
+                'description' => 'Contact us with sk-test-12345',
+            ]]],
+            creditsRemaining: 5,
+        ));
+        $warnings = [];
+        $tracker = new QuotaTracker(
+            lowCreditThreshold: 10,
+            logger: static function (string $warning) use (&$warnings): void {
+                $warnings[] = $warning;
+            },
+        );
+        $client = new ContextJobsClient(requester: $requester, quotaTracker: $tracker);
+
+        $jobs = $client->extractJobs(' https://8.8.8.8/jobs ');
+
+        self::assertSame("'=SUM(1,2)", $jobs[0]['title']);
+        self::assertSame('Acme', $jobs[0]['company']);
+        self::assertStringContainsString('[REDACTED]', $jobs[0]['description']);
+        self::assertSame(5, $client->getQuotaTracker()->remaining());
+        self::assertCount(1, $warnings);
+        self::assertSame('https://8.8.8.8/jobs', $requester->calls[0]['url']);
+    }
+
+    public function testForwardsSchemaInstructionsAndMarkdownOption(): void
+    {
+        $requester = new FakeScrapeRequester(ScrapeResponseFactory::success(data: ['jobs' => []]));
+        $client = new ContextJobsClient(requester: $requester);
+
+        $client->scrape(
+            url: 'https://8.8.8.8/jobs',
+            schema: ['type' => 'object'],
+            instructions: 'Only return engineering roles.',
+            includeMarkdown: true,
+        );
+
+        self::assertSame(['type' => 'object'], $requester->calls[0]['schema']);
+        self::assertSame('Only return engineering roles.', $requester->calls[0]['instructions']);
+        self::assertTrue($requester->calls[0]['includeMarkdown']);
+    }
+
+    public function testRejectsAnUnsafeUrlBeforeCallingTheRequester(): void
+    {
+        $requester = new FakeScrapeRequester(ScrapeResponseFactory::success(data: ['jobs' => []]));
+        $client = new ContextJobsClient(requester: $requester);
+
+        $this->expectException(InvalidUrlException::class);
+        $client->extractJobs('http://127.0.0.1/admin');
+    }
+
+    public function testUsesConfiguredHostDenyList(): void
+    {
+        $requester = new FakeScrapeRequester(ScrapeResponseFactory::success(data: ['jobs' => []]));
+        $client = new ContextJobsClient(
+            requester: $requester,
+            securityConfig: ['denyList' => ['example.com']],
+        );
+
+        $this->expectException(InvalidUrlException::class);
+        $client->extractJobs('https://jobs.example.com');
+    }
+
+    public function testThrowsQuotaExceededBeforeCallingRequesterWhenBalanceIsEmpty(): void
+    {
+        $requester = new FakeScrapeRequester(ScrapeResponseFactory::success(data: ['jobs' => []]));
+        $tracker = new QuotaTracker();
+        $tracker->observe(['creditsConsumed' => 1, 'creditsRemaining' => 0]);
+        $client = new ContextJobsClient(requester: $requester, quotaTracker: $tracker);
+
+        try {
+            $client->extractJobs('https://8.8.8.8/jobs');
+            self::fail('Expected exhausted quota to prevent another request.');
+        } catch (QuotaExceededException $exception) {
+            self::assertSame(0, $exception->creditsRemaining);
+        }
+
+        self::assertCount(0, $requester->calls);
+    }
+
+    public function testCanBlockRequestsAtTheConfiguredLowQuotaThreshold(): void
+    {
+        $requester = new FakeScrapeRequester(ScrapeResponseFactory::success(data: ['jobs' => []]));
+        $tracker = new QuotaTracker(lowCreditThreshold: 5);
+        $tracker->observe(['creditsConsumed' => 1, 'creditsRemaining' => 4]);
+        $client = new ContextJobsClient(
+            requester: $requester,
+            quotaTracker: $tracker,
+            blockOnLowQuota: true,
+        );
+
+        $this->expectException(QuotaExceededException::class);
+        $client->extractJobs('https://8.8.8.8/jobs');
+    }
+
+    public function testMapsRateLimitResponseAndHonorsRetryAfterOnNextCall(): void
+    {
+        $request = new Request('POST', 'https://api.context.dev/v1/web/scrape');
+        $response = new Response(429, ['Retry-After' => '30'], '{}');
+        $apiException = APIStatusException::from($request, $response);
+        $requester = new FakeScrapeRequester(ScrapeResponseFactory::success(data: ['jobs' => []]), $apiException);
+        $tracker = new QuotaTracker();
+        $client = new ContextJobsClient(requester: $requester, quotaTracker: $tracker);
+
+        try {
+            $client->extractJobs('https://8.8.8.8/jobs');
+            self::fail('Expected a rate-limit exception.');
+        } catch (RateLimitedException $exception) {
+            self::assertGreaterThan(0, $exception->retryAfterSeconds);
+            self::assertSame($apiException, $exception->getPrevious());
+        }
+
+        $this->expectException(RateLimitedException::class);
+        $client->extractJobs('https://8.8.8.8/jobs');
+    }
+
+    public function testWrapsOtherSdkErrorsWithoutLeakingSecretsOrQueryStrings(): void
+    {
+        $apiException = APIStatusException::from(
+            new Request('POST', 'https://api.context.dev/v1/web/scrape'),
+            new Response(401, [], '{}'),
+            message: 'Invalid key sk-abcdefghij',
+        );
+        $requester = new FakeScrapeRequester(ScrapeResponseFactory::success(data: ['jobs' => []]), $apiException);
+        $client = new ContextJobsClient(requester: $requester);
+
+        try {
+            $client->extractJobs('https://8.8.8.8/jobs?token=private-value');
+            self::fail('Expected an extraction exception.');
+        } catch (ExtractionFailedException $exception) {
+            self::assertSame($apiException, $exception->getPrevious());
+            self::assertStringNotContainsString('private-value', $exception->getMessage());
+            self::assertStringNotContainsString('sk-abcdefghij', $exception->getMessage());
+        }
+    }
+
+    public function testThrowsWhenTheApiDoesNotProduceJson(): void
+    {
+        $requester = new FakeScrapeRequester(ScrapeResponseFactory::failedJson());
+        $client = new ContextJobsClient(requester: $requester);
+
+        $this->expectException(ExtractionFailedException::class);
+        $client->extractJobs('https://8.8.8.8/jobs');
+    }
+
+    public function testRejectsMalformedJobsPayload(): void
+    {
+        $requester = new FakeScrapeRequester(ScrapeResponseFactory::success(data: ['jobs' => 'not-a-list']));
+        $client = new ContextJobsClient(requester: $requester);
+
+        $this->expectException(ExtractionFailedException::class);
+        $client->extractJobs('https://8.8.8.8/jobs');
+    }
+
+    public function testRejectsConflictingRequesterAndSdkConfiguration(): void
+    {
+        $requester = new FakeScrapeRequester(ScrapeResponseFactory::success(data: ['jobs' => []]));
+
+        $this->expectException(\InvalidArgumentException::class);
+        new ContextJobsClient(apiKey: 'test-key', requester: $requester);
+    }
+}
