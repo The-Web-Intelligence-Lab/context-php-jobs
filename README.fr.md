@@ -9,8 +9,14 @@
 - PHP **8.1+**
 - Une clé API Context.dev
 
+Le dépôt GitHub est public, mais le package n'est pas encore publié sur
+Packagist : l'installation courte avec `composer require vendor/package` n'est
+pas encore disponible. Pour lancer le package depuis ses sources :
+
 ```bash
-composer require web-intelligence-lab/context-php-jobs
+git clone https://github.com/The-Web-Intelligence-Lab/context-php-jobs.git
+cd context-php-jobs
+composer install
 export CONTEXT_DEV_API_KEY="sk-..."
 ```
 
@@ -50,6 +56,16 @@ $jobs = $client->extractJobs('https://example.com/careers');
 `extractJobs()` renvoie une liste de tableaux associatifs contenant notamment
 `title`, `company`, `location`, `description`, `date` et `link`. Les champs
 absents du site ne sont pas inventés.
+
+### Périmètre des URL
+
+Le package n'est pas limité aux sites d'emploi listés plus bas et ne contient
+pas d'adaptateurs propres à un site. `extractJobs()` accepte toute URL HTTP(S)
+publique, mais analyse uniquement la page indiquée. Il faut fournir l'URL exacte
+d'une page de résultats ou d'offres : l'URL d'accueil seule ne permet pas de
+découvrir les pages d'offres ni de lancer une recherche. Le package n'expose pas
+encore de méthode de recherche web ou d'exploration de site. Les résultats
+dépendent du contenu de la page ; la pagination peut nécessiter plusieurs URL.
 
 ## Sécurité des URL et des exports
 
@@ -115,7 +131,7 @@ composer audit
 Les tests ciblent PHP 8.1, 8.2 et 8.3. La couverture minimale des statements
 est de 80 %.
 
-## Sites testés
+## Vérifications en direct
 
 Résultats de tests des champs effectués le 9 décembre 2026. Les résultats
 varient selon l'URL et l'appel ; une description non vide n'est pas forcément
@@ -126,7 +142,7 @@ une description complète du poste :
 | Indeed | 15 offres ; descriptions 15/15 ; salaires explicites 14/15 | `https://www.indeed.com/q-Software-Engineer-Remote-jobs.html` |
 | Welcome to the Jungle | 20 offres ; descriptions 20/20, mais les deux premières ne contenaient que le contrat et le télétravail ; salaires explicites 12/20 | `https://www.welcometothejungle.com/fr/pages/emploi-fonction-publique` |
 | Emploi.cm | 9 offres ; descriptions 9/9 ; salaires explicites 0/9 | `https://www.emploi.cm/` |
-| LinkedIn | Non testé | Le scraping automatisé est interdit par ses conditions d'utilisation ; privilégiez ses API officielles. |
+| LinkedIn | Context.dev Web Search a renvoyé 5 URL publiques d'offres individuelles pour `site:linkedin.com/jobs/view/ inurl:jobs/view "Software Engineer" "United States"` ; l'extraction des pages n'a pas été testée. Les résultats peuvent être périmés. | Résultats de recherche publics uniquement ; aucune page privée consultée. |
 
 Un premier test de la page générique `/fr/jobs` de Welcome to the Jungle n'a
 renvoyé aucune offre. Les deux salaires vérifiés sur la page catégorie

@@ -17,8 +17,14 @@ $jobs = (new ContextJobsClient())->extractJobs('https://weworkremotely.com/categ
 
 ## Installation
 
+The public GitHub repository is not published on Packagist yet, so it cannot
+yet be installed using the short `composer require vendor/package` command.
+To run the package from source:
+
 ```bash
-composer require web-intelligence-lab/context-php-jobs
+git clone https://github.com/The-Web-Intelligence-Lab/context-php-jobs.git
+cd context-php-jobs
+composer install
 ```
 
 > The package depends on `context-dev/context-dev-php` (`dev-main`) and `guzzlehttp/guzzle` (`^7.0`), which are installed automatically.
@@ -101,6 +107,16 @@ use WIL\ContextJobs\Security\ExportPathGuard;
 
 $exporter = new DataExporter(new ExportPathGuard(__DIR__.'/exports'));
 ```
+
+### Input scope
+
+The package is not limited to the job boards listed below and has no
+site-specific adapters. `extractJobs()` accepts any public HTTP(S) URL, but it
+analyzes only the page at that URL. Pass the exact job-listing or search-results
+page; passing only a site's home page does not discover job pages or search for
+openings. This package does not currently expose a web-search or site-crawling
+method. Results depend on the page content, and pagination may require separate
+URLs.
 
 ### Quota and rate limits
 
@@ -197,7 +213,7 @@ try {
 }
 ```
 
-## Supported Sites
+## Live checks
 
 Field-level smoke-test results from December 9, 2026. Results vary by URL and
 run; non-empty descriptions are not necessarily full job descriptions:
@@ -207,7 +223,7 @@ run; non-empty descriptions are not necessarily full job descriptions:
 | Indeed | 15 records; descriptions 15/15; explicit salaries 14/15 | `https://www.indeed.com/q-Software-Engineer-Remote-jobs.html` |
 | Welcome to the Jungle | 20 records; descriptions 20/20, but the first two were only contract/remote labels; explicit salaries 12/20 | `https://www.welcometothejungle.com/fr/pages/emploi-fonction-publique` |
 | Emploi.cm | 9 records; descriptions 9/9; explicit salaries 0/9 | `https://www.emploi.cm/` |
-| LinkedIn | Not tested | Automated scraping is prohibited by its Terms of Service; use official APIs instead. |
+| LinkedIn | Context.dev Web Search returned 5 publicly indexed individual job URLs for `site:linkedin.com/jobs/view/ inurl:jobs/view "Software Engineer" "United States"`; listing extraction was not tested. Search results may be stale. | Public search results only; no private pages were accessed. |
 
 An earlier test of Welcome to the Jungle's generic `/fr/jobs` page returned no
 records. The two salary ranges sampled on the category page matched its visible
