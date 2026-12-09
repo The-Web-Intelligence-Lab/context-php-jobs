@@ -21,7 +21,7 @@
     ],
     "require": {
         "php": ">=8.1",
-        "context-dev/context-dev-php": "dev-main",
+        "context-dev/context-dev-php": "^2.53",
         "guzzlehttp/guzzle": "^7.0"
     },
     "autoload": {

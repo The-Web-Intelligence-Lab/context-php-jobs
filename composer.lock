@@ -4,11 +4,11 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "170dd7279369085be7323f85e99f6665",
+    "content-hash": "24c9372b4b8f7355620b94ea50708276",
     "packages": [
         {
             "name": "context-dev/context-dev-php",
-            "version": "dev-main",
+            "version": "v2.53.2",
             "source": {
                 "type": "git",
                 "url": "https://github.com/context-dot-dev/context-php-sdk.git",
@@ -40,7 +40,6 @@
                 "phpunit/phpunit": "^11",
                 "symfony/http-client": "^7"
             },
-            "default-branch": true,
             "type": "library",
             "autoload": {
                 "files": [
@@ -57,9 +56,10 @@
             "description": "Context Dev PHP SDK",
             "support": {
                 "issues": "https://github.com/context-dot-dev/context-php-sdk/issues",
-                "source": "https://github.com/context-dot-dev/context-php-sdk/tree/main"
+                "source": "https://github.com/context-dot-dev/context-php-sdk/tree/v2.53.2"
             },
-            "time": "2026-12-09T06:56:58+00:00"
+            "time": "2026-12-09T06:56:58+00:00",
+            "published-time": "2026-12-09T06:58:10+00:00"
         },
         {
             "name": "guzzlehttp/guzzle",
@@ -468,7 +468,8 @@
                 "issues": "https://github.com/php-http/discovery/issues",
                 "source": "https://github.com/php-http/discovery/tree/1.21.0"
             },
-            "time": "2026-11-29T13:21:59+00:00"
+            "time": "2026-11-29T13:21:59+00:00",
+            "published-time": "2026-11-29T13:22:22+00:00"
         },
         {
             "name": "psr/http-client",
@@ -520,7 +521,8 @@
             "support": {
                 "source": "https://github.com/php-fig/http-client"
             },
-            "time": "2023-09-23T14:17:50+00:00"
+            "time": "2023-09-23T14:17:50+00:00",
+            "published-time": "2023-09-23T14:18:12+00:00"
         },
         {
             "name": "psr/http-factory",
@@ -628,7 +630,8 @@
             "support": {
                 "source": "https://github.com/php-fig/http-message/tree/2.0"
             },
-            "time": "2023-04-04T09:54:51+00:00"
+            "time": "2023-04-04T09:54:51+00:00",
+            "published-time": "2023-04-04T09:55:35+00:00"
         },
         {
             "name": "ralouphie/getallheaders",
@@ -5063,17 +5066,15 @@
     ],
     "aliases": [],
     "minimum-stability": "dev",
-    "stability-flags": {
-        "context-dev/context-dev-php": 20
-    },
+    "stability-flags": {},
     "prefer-stable": true,
     "prefer-lowest": false,
     "platform": {
         "php": ">=8.1"
     },
-    "platform-dev": [],
+    "platform-dev": {},
     "platform-overrides": {
         "php": "8.1.0"
     },
-    "plugin-api-version": "2.3.0"
+    "plugin-api-version": "2.11.0"
 }

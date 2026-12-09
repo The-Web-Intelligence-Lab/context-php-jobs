@@ -9,9 +9,13 @@
 - PHP **8.1+**
 - Une clé API Context.dev
 
-Le dépôt GitHub est public, mais le package n'est pas encore publié sur
-Packagist : l'installation courte avec `composer require vendor/package` n'est
-pas encore disponible. Pour lancer le package depuis ses sources :
+Installation depuis Packagist :
+
+```bash
+composer require web-intelligence-lab/context-php-jobs
+```
+
+Pour récupérer les sources du package :
 
 ```bash
 git clone https://github.com/The-Web-Intelligence-Lab/context-php-jobs.git
@@ -20,7 +24,8 @@ composer install
 export CONTEXT_DEV_API_KEY="sk-..."
 ```
 
-Le package installe automatiquement `context-dev/context-dev-php` et Guzzle.
+Composer installe automatiquement la version stable de
+`context-dev/context-dev-php` (`^2.53`) et Guzzle.
 
 ## Compte Context.dev et tarifs
 

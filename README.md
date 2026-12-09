@@ -17,9 +17,13 @@ $jobs = (new ContextJobsClient())->extractJobs('https://weworkremotely.com/categ
 
 ## Installation
 
-The public GitHub repository is not published on Packagist yet, so it cannot
-yet be installed using the short `composer require vendor/package` command.
-To run the package from source:
+Install the package from Packagist:
+
+```bash
+composer require web-intelligence-lab/context-php-jobs
+```
+
+To run the package from source instead:
 
 ```bash
 git clone https://github.com/The-Web-Intelligence-Lab/context-php-jobs.git
@@ -27,7 +31,8 @@ cd context-php-jobs
 composer install
 ```
 
-> The package depends on `context-dev/context-dev-php` (`dev-main`) and `guzzlehttp/guzzle` (`^7.0`), which are installed automatically.
+> The package depends on the stable `context-dev/context-dev-php` (`^2.53`)
+> release and `guzzlehttp/guzzle` (`^7.0`), which Composer installs automatically.
 
 ## Configuration
 
