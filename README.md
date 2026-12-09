@@ -199,16 +199,18 @@ try {
 
 ## Supported Sites
 
-Because extraction is done by an LLM over a real rendered browser session, this package works on **any public web page**, including heavily scripted job boards:
+Smoke-test results from December 9, 2026. These results cover one public URL
+per site and do not guarantee results for other pages:
 
-| Site                     | Status | Notes                                             |
-| ------------------------ | ------ | ------------------------------------------------- |
-| Indeed                   | ✅ Good | Public search/listing pages work well.            |
-| Welcome to the Jungle    | ✅ Good | Company career pages and category listings.       |
-| Workable / Greenhouse / Lever company career pages | ✅ Good | Usually static enough for perfect extraction. |
+| Site | Result | Tested URL |
+| ---- | ------ | ---------- |
+| Indeed | 46 job records extracted | `https://www.indeed.com/q-Software-Engineer-Remote-jobs.html` |
+| Welcome to the Jungle | 0 job records extracted | `https://www.welcometothejungle.com/fr/jobs` |
+| Emploi.cm | 9 job records extracted | `https://www.emploi.cm/` |
+| LinkedIn | Not tested | Automated scraping is prohibited by its Terms of Service; use official APIs instead. |
 
-
-Always review the target site's Terms of Service and applicable laws (e.g. GDPR for personal data) before scraping, and keep request rates reasonable.
+Always review the target site's Terms of Service and applicable laws (e.g. GDPR
+for personal data) before scraping, and keep request rates reasonable.
 
 ## Development
 

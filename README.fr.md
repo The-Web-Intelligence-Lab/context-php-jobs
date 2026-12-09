@@ -115,6 +115,19 @@ composer audit
 Les tests ciblent PHP 8.1, 8.2 et 8.3. La couverture minimale des statements
 est de 80 %.
 
+## Sites testés
+
+Résultats de tests ponctuels effectués le 9 décembre 2026. Une seule URL
+publique a été testée par site ; ces résultats ne garantissent pas le
+fonctionnement sur d'autres pages :
+
+| Site | Résultat | URL testée |
+| ---- | -------- | ---------- |
+| Indeed | 46 offres extraites | `https://www.indeed.com/q-Software-Engineer-Remote-jobs.html` |
+| Welcome to the Jungle | 0 offre extraite | `https://www.welcometothejungle.com/fr/jobs` |
+| Emploi.cm | 9 offres extraites | `https://www.emploi.cm/` |
+| LinkedIn | Non testé | Le scraping automatisé est interdit par ses conditions d'utilisation ; privilégiez ses API officielles. |
+
 ## Avertissement
 
 Ce package est fourni **en l'état**, sans garantie d'aucune sorte, expresse ou implicite.
