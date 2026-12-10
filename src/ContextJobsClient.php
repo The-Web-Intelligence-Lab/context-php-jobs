@@ -297,7 +297,7 @@ TXT;
             $this->throwApiException($e, $url, 'site map');
         }
 
-        $this->quotaTracker->observe($response->keyMetadata);
+        $this->quotaTracker->observe(isset($response->keyMetadata) ? $response->keyMetadata : null);
 
         $pageUrls = [];
 
@@ -326,7 +326,7 @@ TXT;
             ));
         }
 
-        if (true === $response->partial) {
+        if (true === (isset($response->partial) ? $response->partial : null)) {
             \trigger_error(
                 \sprintf('Context.dev returned a partial URL map for "%s"; extraction may be incomplete.', self::safeUrlLabel($url)),
                 E_USER_WARNING,
@@ -401,7 +401,7 @@ TXT;
                 includeMarkdown: $includeMarkdown,
             );
 
-            $this->quotaTracker->observe($response->keyMetadata);
+            $this->quotaTracker->observe(isset($response->keyMetadata) ? $response->keyMetadata : null);
 
             return $response;
         } catch (APIException $e) {

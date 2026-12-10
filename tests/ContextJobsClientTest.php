@@ -66,6 +66,20 @@ final class ContextJobsClientTest extends TestCase
         self::assertSame('https://8.8.8.8/jobs', $requester->calls[0]['url']);
     }
 
+    public function testExtractJobsHandlesScrapeResponseWithoutOptionalKeyMetadata(): void
+    {
+        $response = ScrapeResponseFactory::success(data: ['jobs' => [['title' => 'Software Engineer']]]);
+        $payload = $response->toProperties();
+        unset($payload['keyMetadata']);
+        $responseWithoutKeyMetadata = \ContextDev\Web\WebScrapeResponse::fromArray($payload);
+        $client = new ContextJobsClient(requester: new FakeScrapeRequester($responseWithoutKeyMetadata));
+
+        $jobs = $client->extractJobs('https://8.8.8.8/jobs');
+
+        self::assertCount(1, $jobs);
+        self::assertSame('Software Engineer', $jobs[0]['title']);
+    }
+
     public function testExtractJobsFromSiteMapsAndScrapesSeveralPages(): void
     {
         $firstPage = ScrapeResponseFactory::success(
@@ -133,6 +147,50 @@ final class ContextJobsClientTest extends TestCase
         );
         self::assertSame(38, $client->getQuotaTracker()->remaining());
         self::assertSame(12, $client->getQuotaTracker()->snapshot()['creditsConsumed']);
+    }
+
+    public function testExtractJobsFromSiteHandlesMapResponseWithoutOptionalPartialField(): void
+    {
+        $mapResponse = \ContextDev\Web\WebMapURLsResponse::fromArray([
+            'domain' => '8.8.8.8',
+            'requestID' => 'test-map-request-id',
+            'success' => true,
+            'urls' => [['url' => 'https://8.8.8.8/jobs/1']],
+            'keyMetadata' => ['creditsConsumed' => 1, 'creditsRemaining' => 49],
+        ]);
+        $client = new ContextJobsClient(
+            requester: new FakeScrapeRequester(ScrapeResponseFactory::success(
+                data: ['jobs' => [['title' => 'Software Engineer']]],
+            )),
+            siteMapRequester: new FakeSiteMapRequester($mapResponse),
+        );
+
+        $jobs = $client->extractJobsFromSite('https://8.8.8.8/');
+
+        self::assertCount(1, $jobs);
+        self::assertSame('Software Engineer', $jobs[0]['title']);
+    }
+
+    public function testExtractJobsFromSiteHandlesMapResponseWithoutOptionalKeyMetadata(): void
+    {
+        $mapResponse = \ContextDev\Web\WebMapURLsResponse::fromArray([
+            'domain' => '8.8.8.8',
+            'requestID' => 'test-map-request-id',
+            'success' => true,
+            'urls' => [['url' => 'https://8.8.8.8/jobs/1']],
+            'partial' => false,
+        ]);
+        $client = new ContextJobsClient(
+            requester: new FakeScrapeRequester(ScrapeResponseFactory::success(
+                data: ['jobs' => [['title' => 'Software Engineer']]],
+            )),
+            siteMapRequester: new FakeSiteMapRequester($mapResponse),
+        );
+
+        $jobs = $client->extractJobsFromSite('https://8.8.8.8/');
+
+        self::assertCount(1, $jobs);
+        self::assertSame('Software Engineer', $jobs[0]['title']);
     }
 
     public function testExtractJobsFromSiteRejectsMappedUrlsOutsideTheSite(): void
