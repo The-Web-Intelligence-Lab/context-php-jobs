@@ -6,6 +6,7 @@ namespace WIL\ContextJobs;
 
 use ContextDev\Client;
 use ContextDev\Core\Exceptions\APIException;
+use ContextDev\Web\WebMapURLsResponse;
 use ContextDev\Web\WebScrapeResponse;
 use WIL\ContextJobs\Exception\ExtractionFailedException;
 use WIL\ContextJobs\Exception\InvalidUrlException;
@@ -14,6 +15,9 @@ use WIL\ContextJobs\Exception\RateLimitedException;
 use WIL\ContextJobs\Quota\QuotaTracker;
 use WIL\ContextJobs\Security\ContentSanitizer;
 use WIL\ContextJobs\Security\UrlValidator;
+use WIL\ContextJobs\Transport\ConfigurableScrapeRequesterInterface;
+use WIL\ContextJobs\Transport\CamerIndJobsProvider;
+use WIL\ContextJobs\Transport\CamerIndJobsProviderInterface;
 use WIL\ContextJobs\Transport\ScrapeRequesterInterface;
 use WIL\ContextJobs\Transport\SiteMapRequesterInterface;
 use WIL\ContextJobs\Transport\SdkSiteMapRequester;
@@ -37,6 +41,8 @@ final class ContextJobsClient
     private readonly ScrapeRequesterInterface $requester;
 
     private readonly ?SiteMapRequesterInterface $siteMapRequester;
+
+    private readonly CamerIndJobsProviderInterface $camerIndJobsProvider;
 
     private readonly UrlValidator $urlValidator;
 
@@ -98,6 +104,31 @@ final class ContextJobsClient
                             'type' => ['string', 'null'],
                             'description' => 'Stated salary period, such as hour, month, or year.',
                         ],
+                        'employment_type' => [
+                            'type' => ['string', 'null'],
+                            'description' => 'Employment or contract type, when stated.',
+                        ],
+                        'sector' => [
+                            'type' => ['string', 'null'],
+                            'description' => 'Industry or professional sector.',
+                        ],
+                        'deadline' => [
+                            'type' => ['string', 'null'],
+                            'description' => 'Application deadline, when stated.',
+                        ],
+                        'experience_years' => [
+                            'type' => ['number', 'null'],
+                            'description' => 'Required years of experience, when stated.',
+                        ],
+                        'education_level' => [
+                            'type' => ['string', 'null'],
+                            'description' => 'Required education level, when stated.',
+                        ],
+                        'skills' => [
+                            'type' => 'array',
+                            'items' => ['type' => 'string'],
+                            'description' => 'Skills or qualifications listed for the role.',
+                        ],
                         'link' => [
                             'type' => ['string', 'null'],
                             'description' => 'Absolute URL to the full job posting.',
@@ -131,6 +162,7 @@ TXT;
      * @param array<string, list<string>> $securityConfig
      * @param ScrapeRequesterInterface|null $requester Optional requester for testing or custom transports.
      * @param SiteMapRequesterInterface|null $siteMapRequester Optional site mapper for testing or custom transports.
+     * @param CamerIndJobsProviderInterface|null $camerIndJobsProvider Optional direct provider for CamerInd job listings.
      */
     public function __construct(
         ?Client $sdk = null,
@@ -140,6 +172,7 @@ TXT;
         ?SiteMapRequesterInterface $siteMapRequester = null,
         ?QuotaTracker $quotaTracker = null,
         bool $blockOnLowQuota = false,
+        ?CamerIndJobsProviderInterface $camerIndJobsProvider = null,
     ) {
         if (null !== $requester && (null !== $sdk || null !== $apiKey)) {
             throw new \InvalidArgumentException('Pass either a custom requester or an SDK client/API key, not both.');
@@ -169,6 +202,7 @@ TXT;
                 ? new SdkSiteMapRequester($client)
                 : null
         );
+        $this->camerIndJobsProvider = $camerIndJobsProvider ?? new CamerIndJobsProvider();
         $this->urlValidator = new UrlValidator(
             allowedHosts: self::configuredHosts($securityConfig, 'allowList'),
             blockedHosts: self::configuredHosts($securityConfig, 'denyList'),
@@ -191,6 +225,8 @@ TXT;
      * @param string|null          $instructions    Optional extra extraction guidance for the model.
      * @param bool                 $includeMarkdown Whether to also request the page as Markdown
      *                                              (available via {@see self::scrape()} responses).
+     * @param int|string|null      $waitFor         Optional delay in milliseconds or CSS selector to wait for.
+     * @param int|null             $maxAgeMs        Optional cache age in milliseconds; 0 forces a fresh fetch.
      *
      * @return list<array{
      *     title: string,
@@ -209,39 +245,55 @@ TXT;
      * @throws QuotaExceededException    When the known quota cannot cover the request.
      * @throws RateLimitedException      When rate limiting is active or the API returns HTTP 429.
      * @throws ExtractionFailedException When the API call fails or the JSON output could not be produced.
+     * @throws \LogicException            When a custom requester does not support scrape options.
      */
     public function extractJobs(
         string $url,
         array $schema = self::DEFAULT_JOB_SCHEMA,
         ?string $instructions = null,
         bool $includeMarkdown = false,
+        int|string|null $waitFor = null,
+        ?int $maxAgeMs = null,
     ): array {
         $response = $this->scrape(
             url: $url,
             schema: $schema,
             instructions: $instructions,
             includeMarkdown: $includeMarkdown,
+            waitFor: $waitFor,
+            maxAgeMs: $maxAgeMs,
         );
 
-        return self::parseJobsFrom($response, $url);
+        $jobs = self::parseJobsFrom($response, $url);
+
+        if ([] === $jobs) {
+            self::warnForEmptyExtraction($url);
+        }
+
+        return $jobs;
     }
 
     /**
      * Maps a public site and extracts jobs from up to $maxPages mapped URLs.
+     * CamerInd search and offer URLs use its public API directly; there,
+     * $maxPages limits the number of offers returned instead.
      *
-     * @param string               $url             Public site URL; only its host is used for mapping.
-     * @param int                  $maxPages        Maximum number of mapped pages to scrape (1-100).
-     * @param string|null          $search          Topic used to rank mapped URLs; mapping with a search costs extra credits.
+     * @param string               $url             Public site, search, or offer URL.
+     * @param int                  $maxPages        Maximum pages to scrape, or CamerInd offers to return (1-100).
+     * @param string|null          $search          Topic for URL mapping; used as CamerInd's query when its URL has no q/search.
      * @param string|null          $urlRegex        Optional RE2-compatible URL filter.
      * @param string|null          $excludeUrlRegex Optional RE2-compatible URL exclusion.
-     * @param array<string, mixed> $schema          Optional JSON Schema for job data.
-     * @param string|null          $instructions    Optional extraction guidance.
+     * @param array<string, mixed> $schema          Optional JSON Schema for Context.dev job extraction.
+     * @param string|null          $instructions    Optional Context.dev extraction guidance.
+     * @param int|string|null      $waitFor         Optional Context.dev delay in milliseconds or CSS selector.
+     * @param int|null             $maxAgeMs        Optional Context.dev cache age; 0 forces a fresh fetch.
+     * @param bool                 $fallbackToUnfilteredMap Retry Context.dev mapping without a topic when empty.
      *
      * @return list<array<string, mixed>>
      *
      * @throws InvalidUrlException       When the site or a mapped URL is not a valid public HTTP(S) URL.
      * @throws \InvalidArgumentException When a page limit, search topic, or URL pattern is invalid.
-     * @throws \LogicException            When no site mapper is configured.
+     * @throws \LogicException            When the site mapper or scrape requester does not support this operation.
      * @throws QuotaExceededException    When the known quota cannot cover the mapping or page extractions.
      * @throws RateLimitedException      When rate limiting is active or the API returns HTTP 429.
      * @throws ExtractionFailedException When mapping or JSON extraction fails.
@@ -254,7 +306,12 @@ TXT;
         ?string $excludeUrlRegex = null,
         array $schema = self::DEFAULT_JOB_SCHEMA,
         ?string $instructions = null,
+        int|string|null $waitFor = null,
+        ?int $maxAgeMs = null,
+        bool $fallbackToUnfilteredMap = true,
     ): array {
+        $this->validateScrapeOptionsForRequester($waitFor, $maxAgeMs);
+
         if ($maxPages < 1 || $maxPages > self::MAX_PAGES_PER_SITE) {
             throw new \InvalidArgumentException(\sprintf(
                 'maxPages must be between 1 and %d.',
@@ -272,10 +329,6 @@ TXT;
             }
         }
 
-        if (null === $this->siteMapRequester) {
-            throw new \LogicException('Site mapping requires the SDK client or a SiteMapRequesterInterface.');
-        }
-
         $url = $this->urlValidator->validate($url);
         $domain = parse_url($url, PHP_URL_HOST);
 
@@ -283,46 +336,51 @@ TXT;
             throw new InvalidUrlException('The site URL must contain a valid host.');
         }
 
-        $this->assertQuotaAvailable(null === $search ? 1 : 2);
+        if ($this->camerIndJobsProvider->supports($url)) {
+            $providerSearch = self::DEFAULT_SITE_MAP_SEARCH === $search ? null : $search;
+            $jobs = $this->camerIndJobsProvider->extractJobs($url, $providerSearch, $maxPages);
 
-        try {
-            $response = $this->siteMapRequester->mapUrls(
-                domain: $domain,
-                maxLinks: $maxPages,
-                search: $search,
-                urlRegex: $urlRegex,
-                excludeUrlRegex: $excludeUrlRegex,
-            );
-        } catch (APIException $e) {
-            $this->throwApiException($e, $url, 'site map');
+            if ([] === $jobs) {
+                \trigger_error(
+                    \sprintf('CamerInd returned no active job listings for "%s".', self::safeUrlLabel($url)),
+                    E_USER_WARNING,
+                );
+            }
+
+            return $jobs;
         }
 
+        if (null === $this->siteMapRequester) {
+            throw new \LogicException('Site mapping requires the SDK client or a SiteMapRequesterInterface.');
+        }
+
+        $this->assertQuotaAvailable(null === $search ? 1 : 2);
+
+        $response = $this->requestSiteMap($url, $domain, $maxPages, $search, $urlRegex, $excludeUrlRegex);
         $this->quotaTracker->observe(isset($response->keyMetadata) ? $response->keyMetadata : null);
+        $pageUrls = $this->mappedPageUrls($response, $domain, $url, $maxPages);
+        $usedBroadMapFallback = false;
 
-        $pageUrls = [];
-
-        foreach ($response->urls as $mappedPage) {
-            $mappedUrl = $this->urlValidator->validate($mappedPage->url);
-            $mappedHost = parse_url($mappedUrl, PHP_URL_HOST);
-
-            if (!\is_string($mappedHost) || !self::sameSiteHost($domain, $mappedHost)) {
-                throw new ExtractionFailedException(\sprintf(
-                    'Context.dev returned a URL outside the mapped site "%s".',
+        if ([] === $pageUrls && null !== $search && $fallbackToUnfilteredMap) {
+            $this->assertQuotaAvailable(1);
+            \trigger_error(
+                \sprintf(
+                    'Context.dev found no URLs for the topic search on "%s"; retrying site mapping without a topic.',
                     self::safeUrlLabel($url),
-                ));
-            }
-
-            $pageUrls[$mappedUrl] = true;
-
-            if (\count($pageUrls) >= $maxPages) {
-                break;
-            }
+                ),
+                E_USER_WARNING,
+            );
+            $response = $this->requestSiteMap($url, $domain, $maxPages, null, $urlRegex, $excludeUrlRegex);
+            $this->quotaTracker->observe(isset($response->keyMetadata) ? $response->keyMetadata : null);
+            $pageUrls = $this->mappedPageUrls($response, $domain, $url, $maxPages);
+            $usedBroadMapFallback = true;
         }
 
         if ([] === $pageUrls) {
             throw new ExtractionFailedException(\sprintf(
-                'Context.dev did not find any pages on "%s".',
+                'Context.dev did not find any pages on "%s"%s.',
                 self::safeUrlLabel($url),
+                $usedBroadMapFallback ? ' with or without a topic search' : '',
             ));
         }
 
@@ -337,12 +395,15 @@ TXT;
 
         $jobsByIdentity = [];
 
-        foreach (array_keys($pageUrls) as $pageUrl) {
-            $pageJobs = $this->extractJobs(
+        foreach ($pageUrls as $pageUrl) {
+            $pageResponse = $this->scrape(
                 url: $pageUrl,
                 schema: $schema,
                 instructions: $instructions,
+                waitFor: $waitFor,
+                maxAgeMs: $maxAgeMs,
             );
+            $pageJobs = self::parseJobsFrom($pageResponse, $pageUrl);
             $singleJobPage = 1 === \count($pageJobs);
 
             foreach ($pageJobs as $job) {
@@ -368,6 +429,17 @@ TXT;
             }
         }
 
+        if ([] === $jobsByIdentity) {
+            \trigger_error(
+                \sprintf(
+                    'Context.dev mapped %d page(s) on "%s" but extracted no jobs. Check whether those pages contain job details; try a direct URL, waitFor, or maxAgeMs: 0.',
+                    \count($pageUrls),
+                    self::safeUrlLabel($url),
+                ),
+                E_USER_WARNING,
+            );
+        }
+
         return array_values($jobsByIdentity);
     }
 
@@ -378,28 +450,48 @@ TXT;
      * Uses PHP 8.1+ named arguments against the official SDK signature.
      *
      * @param array<string, mixed> $schema
+     * @param int|string|null      $waitFor Optional delay in milliseconds or CSS selector to wait for.
+     * @param int|null             $maxAgeMs Optional cache age in milliseconds; 0 forces a fresh fetch.
      *
      * @throws InvalidUrlException       When the URL is not a valid public http(s) URL.
      * @throws QuotaExceededException    When the known quota cannot cover the request.
      * @throws RateLimitedException      When rate limiting is active or the API returns HTTP 429.
      * @throws ExtractionFailedException When the underlying API call fails.
+     * @throws \LogicException            When a custom requester does not support scrape options.
      */
     public function scrape(
         string $url,
         array $schema = self::DEFAULT_JOB_SCHEMA,
         ?string $instructions = null,
         bool $includeMarkdown = false,
+        int|string|null $waitFor = null,
+        ?int $maxAgeMs = null,
     ): WebScrapeResponse {
+        $this->validateScrapeOptionsForRequester($waitFor, $maxAgeMs);
         $url = $this->urlValidator->validate($url);
+
         $this->assertQuotaAvailable();
 
         try {
-            $response = $this->requester->scrape(
-                url: $url,
-                schema: $schema,
-                instructions: $instructions ?? self::EXTRACTION_INSTRUCTIONS,
-                includeMarkdown: $includeMarkdown,
-            );
+            $instructions ??= self::EXTRACTION_INSTRUCTIONS;
+
+            if ($this->requester instanceof ConfigurableScrapeRequesterInterface) {
+                $response = $this->requester->scrapeWithOptions(
+                    url: $url,
+                    schema: $schema,
+                    instructions: $instructions,
+                    includeMarkdown: $includeMarkdown,
+                    waitFor: $waitFor,
+                    maxAgeMs: $maxAgeMs,
+                );
+            } else {
+                $response = $this->requester->scrape(
+                    url: $url,
+                    schema: $schema,
+                    instructions: $instructions,
+                    includeMarkdown: $includeMarkdown,
+                );
+            }
 
             $this->quotaTracker->observe(isset($response->keyMetadata) ? $response->keyMetadata : null);
 
@@ -507,6 +599,99 @@ TXT;
                 \sprintf('Context.dev rate limit backoff is active for %.1f more seconds.', $waitSeconds),
                 $waitSeconds,
             );
+        }
+    }
+
+    private function requestSiteMap(
+        string $url,
+        string $domain,
+        int $maxPages,
+        ?string $search,
+        ?string $urlRegex,
+        ?string $excludeUrlRegex,
+    ): WebMapURLsResponse {
+        if (null === $this->siteMapRequester) {
+            throw new \LogicException('Site mapping requires the SDK client or a SiteMapRequesterInterface.');
+        }
+
+        try {
+            return $this->siteMapRequester->mapUrls(
+                domain: $domain,
+                maxLinks: $maxPages,
+                search: $search,
+                urlRegex: $urlRegex,
+                excludeUrlRegex: $excludeUrlRegex,
+            );
+        } catch (APIException $e) {
+            $this->throwApiException($e, $url, 'site map');
+        }
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function mappedPageUrls(WebMapURLsResponse $response, string $domain, string $url, int $maxPages): array
+    {
+        $pageUrls = [];
+        $seenUrls = [];
+
+        foreach ($response->urls as $mappedPage) {
+            $mappedUrl = $this->urlValidator->validate($mappedPage->url);
+            $mappedHost = parse_url($mappedUrl, PHP_URL_HOST);
+
+            if (!\is_string($mappedHost) || !self::sameSiteHost($domain, $mappedHost)) {
+                throw new ExtractionFailedException(\sprintf(
+                    'Context.dev returned a URL outside the mapped site "%s".',
+                    self::safeUrlLabel($url),
+                ));
+            }
+
+            if (isset($seenUrls[$mappedUrl])) {
+                continue;
+            }
+
+            $seenUrls[$mappedUrl] = true;
+            $pageUrls[] = $mappedUrl;
+
+            if (\count($pageUrls) >= $maxPages) {
+                break;
+            }
+        }
+
+        return $pageUrls;
+    }
+
+    private static function validateScrapeOptions(int|string|null $waitFor, ?int $maxAgeMs): void
+    {
+        if ((\is_int($waitFor) && $waitFor < 0) || (\is_string($waitFor) && '' === \trim($waitFor))) {
+            throw new \InvalidArgumentException('waitFor must be a non-negative delay in milliseconds or a non-empty CSS selector.');
+        }
+
+        if (null !== $maxAgeMs && $maxAgeMs < 0) {
+            throw new \InvalidArgumentException('maxAgeMs must be a non-negative integer.');
+        }
+    }
+
+    private static function warnForEmptyExtraction(string $url): void
+    {
+        \trigger_error(
+            \sprintf(
+                'Context.dev extracted no jobs from "%s". Inspect the returned page title, headings, and raw Markdown with scrape(includeMarkdown: true); the URL may be serving a landing/fallback page. waitFor and maxAgeMs only help with delayed or cached content.',
+                self::safeUrlLabel($url),
+            ),
+            E_USER_WARNING,
+        );
+    }
+
+    private function validateScrapeOptionsForRequester(int|string|null $waitFor, ?int $maxAgeMs): void
+    {
+        self::validateScrapeOptions($waitFor, $maxAgeMs);
+
+        if (
+            (null !== $waitFor || null !== $maxAgeMs)
+            && !$this->requester instanceof ConfigurableScrapeRequesterInterface
+        ) {
+            throw new \LogicException('The configured scrape requester does not support waitFor or maxAgeMs.');
         }
     }
 

@@ -122,17 +122,55 @@ $exporter = new DataExporter(new ExportPathGuard(__DIR__.'/exports'));
 
 ### Input scope
 
-The package is not limited to the job boards listed below and has no
-site-specific adapters. `extractJobs()` accepts any public HTTP(S) URL and
-analyzes only that page. `extractJobsFromSite()` accepts a site URL, asks
-Context.dev to map relevant URLs, then extracts jobs from up to `maxPages`
-mapped pages. The default is 10 pages; the maximum is 100. Its default topic
-search can be replaced, and `urlRegex` / `excludeUrlRegex` can narrow the URLs.
+The package is not limited to the job boards listed below. `extractJobs()`
+accepts any public HTTP(S) URL and analyzes only that page.
+`extractJobsFromSite()` normally asks Context.dev to map relevant URLs, then
+extracts jobs from up to `maxPages` mapped pages. The default is 10 pages; the
+maximum is 100. Its default topic search can be replaced, and `urlRegex` /
+`excludeUrlRegex` can narrow the URLs. CamerInd has a built-in provider for its
+public search and offer pages; see below.
+
+### CamerInd search and offer pages
+
+CamerInd renders its search results in JavaScript and exposes the public job
+data through its application API. The package uses that API directly instead of
+scraping the page shell with Context.dev. This works for both a search URL and
+an individual offer URL:
+
+```php
+$jobs = $client->extractJobsFromSite(
+    url: 'https://www.camerind.com/search?q=ingenieur%20reseaux',
+    maxPages: 10, // Maximum number of offers returned for CamerInd.
+);
+
+$offer = $client->extractJobsFromSite(
+    url: 'https://www.camerind.com/offres/ingenieur-reseaux-et-transmission-a006d308-8dad-4b6d-8613-549d2313cbd2',
+    maxPages: 1,
+);
+```
+
+The provider reads the query from `q` (or `search`) in the URL; otherwise, it
+uses the `search` argument. With neither, it returns recent results. It fetches
+CamerInd's public anonymous API key from the public homepage at runtime; no
+private key or user session is used. CamerInd requests do not consume
+Context.dev credits. Returned records include the offer link and available
+company, location, description, salary, deadline, sector, experience,
+education, employment type, and skills. Missing source data stays `null` or an
+empty skills list. Context.dev-only options such as `schema`, `instructions`,
+`waitFor`, `maxAgeMs`, URL filters, and mapping fallback do not apply to this
+provider; its API requests are made live.
 
 Mapping is an inventory, not a guaranteed exhaustive crawl: if a site has no
 sitemap, Context.dev may only find links from its homepage. A partial map emits
 a PHP warning. Check the returned results and tune the topic, URL filters, or
 page limit for each site.
+
+For JavaScript-rendered listings, `waitFor` accepts a delay in milliseconds or
+a CSS selector, and `maxAgeMs: 0` forces a fresh fetch. These options cannot fix
+a server route that returns a home/fallback page for a job URL. If no jobs are
+extracted, the package emits a warning recommending that you inspect the page
+title, headings, and Markdown. A canonical URL alone may still echo the
+requested URL even when the site rendered its home/fallback page.
 
 The site method performs one JSON scrape per mapped page. Mapping costs 1
 credit, or 2 when topic search is enabled; each structured extraction currently
@@ -145,6 +183,35 @@ $jobs = $client->extractJobsFromSite(
     maxPages: 5,
     search: "offres d'emploi, job listings, vacancies",
 );
+```
+
+For Phenix job pages, the default topic search may select `/external-apply`
+URLs. Exclude those and limit the mapping to job-detail paths:
+
+```php
+$jobs = $client->extractJobsFromSite(
+    url: 'https://emploi.phenixdor.tech',
+    maxPages: 2,
+    urlRegex: '/fr/jobs/',
+    excludeUrlRegex: '/external-apply',
+    maxAgeMs: 0,
+);
+```
+
+To diagnose an empty result from a specific URL, inspect the canonical URL
+and raw Markdown returned by Context.dev:
+
+```php
+$response = $client->scrape(
+    url: 'https://example.com/jobs/known-offer',
+    includeMarkdown: true,
+    maxAgeMs: 0,
+);
+
+var_dump($response->metadata->title ?? null);
+var_dump($response->metadata->headings ?? []);
+var_dump($response->metadata->canonicalURL ?? null);
+echo $response->markdown->data ?? '';
 ```
 
 ### Quota and rate limits

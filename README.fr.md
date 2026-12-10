@@ -68,18 +68,59 @@ $siteJobs = $client->extractJobsFromSite('https://www.emploi.cm/', maxPages: 10)
 
 ### Périmètre des URL
 
-Le package n'est pas limité aux sites d'emploi listés plus bas et ne contient
-pas d'adaptateurs propres à un site. `extractJobs()` accepte toute URL HTTP(S)
-publique et analyse uniquement cette page. `extractJobsFromSite()` accepte
-l'URL d'un site, demande à Context.dev de mapper les URL pertinentes, puis
-extrait les offres sur jusqu'à `maxPages` pages mappées. La valeur par défaut
-est 10 pages et le maximum 100. La recherche thématique par défaut peut être
-remplacée ; `urlRegex` et `excludeUrlRegex` permettent de filtrer les URL.
+Le package n'est pas limité aux sites d'emploi listés plus bas.
+`extractJobs()` accepte toute URL HTTP(S) publique et analyse uniquement cette
+page. `extractJobsFromSite()` demande normalement à Context.dev de mapper les
+URL pertinentes, puis extrait les offres sur jusqu'à `maxPages` pages mappées.
+La valeur par défaut est 10 pages et le maximum 100. La recherche thématique
+par défaut peut être remplacée ; `urlRegex` et `excludeUrlRegex` permettent de
+filtrer les URL. CamerInd dispose d'un fournisseur intégré pour ses pages de
+recherche et d'offres ; voir ci-dessous.
+
+### Recherche et offres CamerInd
+
+CamerInd affiche les résultats de recherche en JavaScript et expose les
+données publiques des offres via l'API de son application. Le package utilise
+directement cette API au lieu d'extraire la coquille de page avec Context.dev.
+Cela fonctionne avec une URL de recherche comme avec le lien d'une offre :
+
+```php
+$jobs = $client->extractJobsFromSite(
+    url: 'https://www.camerind.com/search?q=ingenieur%20reseaux',
+    maxPages: 10, // Nombre maximal d'offres renvoyées pour CamerInd.
+);
+
+$offer = $client->extractJobsFromSite(
+    url: 'https://www.camerind.com/offres/ingenieur-reseaux-et-transmission-a006d308-8dad-4b6d-8613-549d2313cbd2',
+    maxPages: 1,
+);
+```
+
+Le fournisseur lit la recherche depuis `q` (ou `search`) dans l'URL ; sinon,
+il utilise l'argument `search`. Sans l'un ni l'autre, il renvoie les offres
+récentes. Il récupère à l'exécution la clé publique anonyme de l'API depuis la
+page publique de CamerInd ; aucune clé privée ni session utilisateur n'est
+utilisée. Les appels CamerInd ne consomment pas de crédits Context.dev. Les
+résultats contiennent le lien de l'offre ainsi que les données disponibles sur
+l'entreprise, le lieu, la description, le salaire, la date limite, le secteur,
+l'expérience, le niveau d'études, le type d'emploi et les compétences. Les
+données absentes restent à `null` ou donnent une liste de compétences vide.
+Les options propres à Context.dev (`schema`, `instructions`, `waitFor`,
+`maxAgeMs`, les filtres d'URL et le repli du mapping) ne s'appliquent pas à ce
+fournisseur ; ses requêtes API sont exécutées en direct.
 
 La carte est un inventaire, pas une exploration exhaustive garantie : sans
 sitemap, Context.dev peut ne trouver que les liens de la page d'accueil. Une
 carte partielle déclenche un avertissement PHP. Vérifiez les résultats et
 ajustez le thème de recherche, les filtres ou la limite selon le site.
+
+Pour les offres rendues en JavaScript, `waitFor` accepte un délai en
+millisecondes ou un sélecteur CSS, et `maxAgeMs: 0` force une nouvelle
+récupération. Ces options ne corrigent pas une route serveur qui renvoie la
+page d'accueil ou une page de repli pour une URL d'offre. Si aucune offre n'est
+extraite, le package émet un avertissement qui recommande d'inspecter le titre,
+les en-têtes et le Markdown de la page. L'URL canonique peut simplement répéter
+l'URL demandée même si le site a rendu sa page d'accueil ou une page de repli.
 
 La méthode de site effectue une extraction JSON par page mappée. Le mapping
 coûte 1 crédit, ou 2 avec la recherche thématique ; chaque extraction structurée
@@ -92,6 +133,35 @@ $jobs = $client->extractJobsFromSite(
     maxPages: 5,
     search: "offres d'emploi, job listings, vacancies",
 );
+```
+
+Pour les offres de Phenix, la recherche thématique par défaut peut sélectionner
+des URL `/external-apply`. Excluez-les et limitez le mapping aux fiches d'offres :
+
+```php
+$jobs = $client->extractJobsFromSite(
+    url: 'https://emploi.phenixdor.tech',
+    maxPages: 2,
+    urlRegex: '/fr/jobs/',
+    excludeUrlRegex: '/external-apply',
+    maxAgeMs: 0,
+);
+```
+
+Pour diagnostiquer un résultat vide sur une URL précise, inspectez l'URL
+canonique et le Markdown brut renvoyés par Context.dev :
+
+```php
+$response = $client->scrape(
+    url: 'https://example.com/jobs/known-offer',
+    includeMarkdown: true,
+    maxAgeMs: 0,
+);
+
+var_dump($response->metadata->title ?? null);
+var_dump($response->metadata->headings ?? []);
+var_dump($response->metadata->canonicalURL ?? null);
+echo $response->markdown->data ?? '';
 ```
 
 ## Sécurité des URL et des exports

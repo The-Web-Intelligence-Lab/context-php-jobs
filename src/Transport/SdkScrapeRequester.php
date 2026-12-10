@@ -12,7 +12,7 @@ use ContextDev\Web\WebScrapeResponse;
  * (`$client->web->scrape(...)`) using named arguments exactly as documented
  * by context-dev/context-dev-php.
  */
-final class SdkScrapeRequester implements ScrapeRequesterInterface
+final class SdkScrapeRequester implements ConfigurableScrapeRequesterInterface
 {
     public function __construct(
         private readonly Client $client,
@@ -25,15 +25,45 @@ final class SdkScrapeRequester implements ScrapeRequesterInterface
         bool $includeMarkdown,
         ?array $options = null,
     ): WebScrapeResponse {
-        return $this->client->web->scrape(
+        return $this->scrapeWithOptions(
             url: $url,
-            formats: $includeMarkdown
+            schema: $schema,
+            instructions: $instructions,
+            includeMarkdown: $includeMarkdown,
+            options: $options,
+        );
+    }
+
+    public function scrapeWithOptions(
+        string $url,
+        array $schema,
+        string $instructions,
+        bool $includeMarkdown,
+        ?array $options = null,
+        int|string|null $waitFor = null,
+        ?int $maxAgeMs = null,
+    ): WebScrapeResponse {
+        $params = [
+            'url' => $url,
+            'formats' => $includeMarkdown
                 ? ['json' => true, 'markdown' => true]
                 : ['json' => true],
-            jsonParams: [
+            'jsonParams' => [
                 'schema' => $schema,
                 'instructions' => $instructions,
             ],
+        ];
+
+        if (null !== $waitFor) {
+            $params['sharedParams'] = ['waitFor' => $waitFor];
+        }
+
+        if (null !== $maxAgeMs) {
+            $params['maxAgeMs'] = $maxAgeMs;
+        }
+
+        return $this->client->web->scrape(
+            ...$params,
             requestOptions: null === $options ? null : $options,
         );
     }

@@ -17,8 +17,10 @@ use WIL\ContextJobs\Exception\RateLimitedException;
 use WIL\ContextJobs\Quota\QuotaTracker;
 use WIL\ContextJobs\Tests\Support\FakeScrapeRequester;
 use WIL\ContextJobs\Tests\Support\FakeSiteMapRequester;
+use WIL\ContextJobs\Tests\Support\FakeCamerIndJobsProvider;
 use WIL\ContextJobs\Tests\Support\MapResponseFactory;
 use WIL\ContextJobs\Tests\Support\ScrapeResponseFactory;
+use WIL\ContextJobs\Transport\ScrapeRequesterInterface;
 
 final class ContextJobsClientTest extends TestCase
 {
@@ -80,6 +82,34 @@ final class ContextJobsClientTest extends TestCase
         self::assertSame('Software Engineer', $jobs[0]['title']);
     }
 
+    public function testExtractJobsWarnsWhenNoJobsWereFound(): void
+    {
+        $client = new ContextJobsClient(requester: new FakeScrapeRequester(
+            ScrapeResponseFactory::success(data: ['jobs' => []]),
+        ));
+        $warnings = [];
+        set_error_handler(static function (int $severity, string $message) use (&$warnings): bool {
+            if (E_USER_WARNING === $severity) {
+                $warnings[] = $message;
+
+                return true;
+            }
+
+            return false;
+        });
+
+        try {
+            $jobs = $client->extractJobs('https://8.8.8.8/jobs/known-offer');
+        } finally {
+            restore_error_handler();
+        }
+
+        self::assertSame([], $jobs);
+        self::assertCount(1, $warnings);
+        self::assertStringContainsString('page title, headings, and raw Markdown', $warnings[0]);
+        self::assertStringContainsString('landing/fallback page', $warnings[0]);
+    }
+
     public function testExtractJobsFromSiteMapsAndScrapesSeveralPages(): void
     {
         $firstPage = ScrapeResponseFactory::success(
@@ -128,6 +158,8 @@ final class ContextJobsClientTest extends TestCase
             search: 'software engineering jobs',
             urlRegex: '/jobs/',
             excludeUrlRegex: '/archive/',
+            waitFor: '.job-description',
+            maxAgeMs: 0,
         );
 
         self::assertCount(2, $jobs);
@@ -137,6 +169,8 @@ final class ContextJobsClientTest extends TestCase
         self::assertSame('software engineering jobs', $mapRequester->calls[0]['search']);
         self::assertSame('/jobs/', $mapRequester->calls[0]['urlRegex']);
         self::assertSame('/archive/', $mapRequester->calls[0]['excludeUrlRegex']);
+        self::assertSame('.job-description', $scrapeRequester->calls[0]['waitFor']);
+        self::assertSame(0, $scrapeRequester->calls[0]['maxAgeMs']);
         self::assertSame([
             'https://8.8.8.8/jobs/1',
             'https://8.8.8.8/jobs/2',
@@ -147,6 +181,105 @@ final class ContextJobsClientTest extends TestCase
         );
         self::assertSame(38, $client->getQuotaTracker()->remaining());
         self::assertSame(12, $client->getQuotaTracker()->snapshot()['creditsConsumed']);
+    }
+
+    public function testExtractJobsFromSiteUsesCamerIndProviderWithoutMappingOrContextCredits(): void
+    {
+        $provider = new FakeCamerIndJobsProvider([[
+            'title' => 'Ingénieur Réseaux et Transmission',
+            'link' => 'https://www.camerind.com/offres/ingenieur-reseaux-et-transmission-a006d308-8dad-4b6d-8613-549d2313cbd2',
+        ]]);
+        $client = new ContextJobsClient(
+            requester: new FakeScrapeRequester(ScrapeResponseFactory::success(data: ['jobs' => []])),
+            camerIndJobsProvider: $provider,
+        );
+
+        $jobs = $client->extractJobsFromSite(
+            url: 'https://www.camerind.com/search?q=ingenieur%20reseaux',
+            maxPages: 4,
+        );
+
+        self::assertCount(1, $jobs);
+        self::assertSame('https://www.camerind.com/search?q=ingenieur%20reseaux', $provider->calls[0]['url']);
+        self::assertNull($provider->calls[0]['search']);
+        self::assertSame(4, $provider->calls[0]['limit']);
+        self::assertNull($client->getQuotaTracker()->remaining());
+    }
+
+    public function testExtractJobsFromSiteRetriesWithoutTopicWhenTopicSearchFindsNoPages(): void
+    {
+        $mapRequester = new FakeSiteMapRequester(
+            response: MapResponseFactory::success(urls: []),
+            responses: [
+                MapResponseFactory::success(urls: [], creditsRemaining: 98, creditsConsumed: 2),
+                MapResponseFactory::success(urls: ['https://8.8.8.8/fr/jobs/1'], creditsRemaining: 97),
+            ],
+        );
+        $scrapeRequester = new FakeScrapeRequester(
+            ScrapeResponseFactory::success(data: ['jobs' => [['title' => 'Software Engineer']]]),
+        );
+        $client = new ContextJobsClient(
+            requester: $scrapeRequester,
+            siteMapRequester: $mapRequester,
+        );
+        $warnings = [];
+        set_error_handler(static function (int $severity, string $message) use (&$warnings): bool {
+            if (E_USER_WARNING === $severity) {
+                $warnings[] = $message;
+
+                return true;
+            }
+
+            return false;
+        });
+
+        try {
+            $jobs = $client->extractJobsFromSite(
+                url: 'https://8.8.8.8/',
+                maxPages: 1,
+                search: 'job openings',
+                urlRegex: '/fr/jobs/',
+            );
+        } finally {
+            restore_error_handler();
+        }
+
+        self::assertCount(1, $jobs);
+        self::assertCount(2, $mapRequester->calls);
+        self::assertSame('job openings', $mapRequester->calls[0]['search']);
+        self::assertNull($mapRequester->calls[1]['search']);
+        self::assertSame('/fr/jobs/', $mapRequester->calls[1]['urlRegex']);
+        self::assertStringContainsString('retrying site mapping without a topic', $warnings[0]);
+    }
+
+    public function testExtractJobsFromSiteReportsWhenMappedPagesContainNoJobs(): void
+    {
+        $client = new ContextJobsClient(
+            requester: new FakeScrapeRequester(ScrapeResponseFactory::success(data: ['jobs' => []])),
+            siteMapRequester: new FakeSiteMapRequester(MapResponseFactory::success(
+                urls: ['https://8.8.8.8/about'],
+            )),
+        );
+        $warnings = [];
+        set_error_handler(static function (int $severity, string $message) use (&$warnings): bool {
+            if (E_USER_WARNING === $severity) {
+                $warnings[] = $message;
+
+                return true;
+            }
+
+            return false;
+        });
+
+        try {
+            $jobs = $client->extractJobsFromSite('https://8.8.8.8/');
+        } finally {
+            restore_error_handler();
+        }
+
+        self::assertSame([], $jobs);
+        self::assertCount(1, $warnings);
+        self::assertStringContainsString('try a direct URL, waitFor, or maxAgeMs: 0', $warnings[0]);
     }
 
     public function testExtractJobsFromSiteHandlesMapResponseWithoutOptionalPartialField(): void
@@ -260,11 +393,39 @@ final class ContextJobsClientTest extends TestCase
             schema: ['type' => 'object'],
             instructions: 'Only return engineering roles.',
             includeMarkdown: true,
+            waitFor: '.job-description',
+            maxAgeMs: 0,
         );
 
         self::assertSame(['type' => 'object'], $requester->calls[0]['schema']);
         self::assertSame('Only return engineering roles.', $requester->calls[0]['instructions']);
         self::assertTrue($requester->calls[0]['includeMarkdown']);
+        self::assertSame('.job-description', $requester->calls[0]['waitFor']);
+        self::assertSame(0, $requester->calls[0]['maxAgeMs']);
+    }
+
+    public function testExistingCustomRequesterStillWorksWithoutNewScrapeOptions(): void
+    {
+        $response = ScrapeResponseFactory::success(data: ['jobs' => [['title' => 'Software Engineer']]]);
+        $requester = new class ($response) implements ScrapeRequesterInterface {
+            public function __construct(private readonly \ContextDev\Web\WebScrapeResponse $response) {}
+
+            public function scrape(
+                string $url,
+                array $schema,
+                string $instructions,
+                bool $includeMarkdown,
+                ?array $options = null,
+            ): \ContextDev\Web\WebScrapeResponse {
+                return $this->response;
+            }
+        };
+        $client = new ContextJobsClient(requester: $requester);
+
+        self::assertCount(1, $client->extractJobs('https://8.8.8.8/jobs'));
+
+        $this->expectException(\LogicException::class);
+        $client->extractJobs('https://8.8.8.8/jobs', waitFor: '.job-description');
     }
 
     public function testRejectsAnUnsafeUrlBeforeCallingTheRequester(): void
