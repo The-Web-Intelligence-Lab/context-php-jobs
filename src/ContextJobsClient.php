@@ -18,6 +18,8 @@ use WIL\ContextJobs\Security\UrlValidator;
 use WIL\ContextJobs\Transport\ConfigurableScrapeRequesterInterface;
 use WIL\ContextJobs\Transport\CamerIndJobsProvider;
 use WIL\ContextJobs\Transport\CamerIndJobsProviderInterface;
+use WIL\ContextJobs\Transport\PhenixApplicationInfoResolver;
+use WIL\ContextJobs\Transport\PhenixApplicationInfoResolverInterface;
 use WIL\ContextJobs\Transport\ScrapeRequesterInterface;
 use WIL\ContextJobs\Transport\SiteMapRequesterInterface;
 use WIL\ContextJobs\Transport\SdkSiteMapRequester;
@@ -43,6 +45,8 @@ final class ContextJobsClient
     private readonly ?SiteMapRequesterInterface $siteMapRequester;
 
     private readonly CamerIndJobsProviderInterface $camerIndJobsProvider;
+
+    private readonly PhenixApplicationInfoResolverInterface $phenixApplicationInfoResolver;
 
     private readonly UrlValidator $urlValidator;
 
@@ -129,6 +133,30 @@ final class ContextJobsClient
                             'items' => ['type' => 'string'],
                             'description' => 'Skills or qualifications listed for the role.',
                         ],
+                        'application_method' => [
+                            'type' => ['string', 'null'],
+                            'description' => 'How to apply for this specific job, such as email, external website, or platform form. Do not infer this from general site contact information.',
+                        ],
+                        'application_email' => [
+                            'type' => ['string', 'null'],
+                            'description' => 'Email address explicitly provided as the recipient for this job application, never a general website or company contact email.',
+                        ],
+                        'application_email_subject' => [
+                            'type' => ['string', 'null'],
+                            'description' => 'Subject prefilled for the job application email, when provided.',
+                        ],
+                        'application_email_body' => [
+                            'type' => ['string', 'null'],
+                            'description' => 'Body prefilled for the job application email, when provided.',
+                        ],
+                        'application_instructions' => [
+                            'type' => ['string', 'null'],
+                            'description' => 'Candidate-specific instructions for applying to this job.',
+                        ],
+                        'application_url' => [
+                            'type' => ['string', 'null'],
+                            'description' => 'Email or external destination for applying to this specific job.',
+                        ],
                         'link' => [
                             'type' => ['string', 'null'],
                             'description' => 'Absolute URL to the full job posting.',
@@ -152,6 +180,7 @@ final class ContextJobsClient
 Extract every distinct job listing visible on the page, including paginated previews and featured posts.
 - Do not invent data: leave a field null when the page does not state it.
 - Resolve relative job URLs to absolute URLs.
+- Extract application instructions and destinations only when they belong to the specific job; never treat general site contact details as application contacts.
 - Normalize dates to ISO 8601 (YYYY-MM-DD) when the page gives a concrete date; otherwise keep the raw text (e.g. "posted 3 days ago").
 - Skip navigation links, ads and non-job content.
 TXT;
@@ -163,6 +192,7 @@ TXT;
      * @param ScrapeRequesterInterface|null $requester Optional requester for testing or custom transports.
      * @param SiteMapRequesterInterface|null $siteMapRequester Optional site mapper for testing or custom transports.
      * @param CamerIndJobsProviderInterface|null $camerIndJobsProvider Optional direct provider for CamerInd job listings.
+     * @param PhenixApplicationInfoResolverInterface|null $phenixApplicationInfoResolver Optional Phenix application resolver.
      */
     public function __construct(
         ?Client $sdk = null,
@@ -173,6 +203,7 @@ TXT;
         ?QuotaTracker $quotaTracker = null,
         bool $blockOnLowQuota = false,
         ?CamerIndJobsProviderInterface $camerIndJobsProvider = null,
+        ?PhenixApplicationInfoResolverInterface $phenixApplicationInfoResolver = null,
     ) {
         if (null !== $requester && (null !== $sdk || null !== $apiKey)) {
             throw new \InvalidArgumentException('Pass either a custom requester or an SDK client/API key, not both.');
@@ -203,6 +234,7 @@ TXT;
                 : null
         );
         $this->camerIndJobsProvider = $camerIndJobsProvider ?? new CamerIndJobsProvider();
+        $this->phenixApplicationInfoResolver = $phenixApplicationInfoResolver ?? new PhenixApplicationInfoResolver();
         $this->urlValidator = new UrlValidator(
             allowedHosts: self::configuredHosts($securityConfig, 'allowList'),
             blockedHosts: self::configuredHosts($securityConfig, 'denyList'),
@@ -238,6 +270,12 @@ TXT;
      *     salary_max?: int|float|null,
      *     salary_currency?: string|null,
      *     salary_period?: string|null,
+     *     application_method?: string|null,
+     *     application_email?: string|null,
+     *     application_email_subject?: string|null,
+     *     application_email_body?: string|null,
+     *     application_instructions?: string|null,
+     *     application_url?: string|null,
      *     link?: string|null,
      * }>
      *
@@ -265,6 +303,7 @@ TXT;
         );
 
         $jobs = self::parseJobsFrom($response, $url);
+        $jobs = $this->enrichApplicationInfo($url, $jobs);
 
         if ([] === $jobs) {
             self::warnForEmptyExtraction($url);
@@ -412,6 +451,9 @@ TXT;
                 if ($singleJobPage && (!\is_string($jobLink) || '' === \trim($jobLink))) {
                     $job['link'] = $pageUrl;
                 }
+
+                $jobUrl = \is_string($job['link'] ?? null) ? $job['link'] : $pageUrl;
+                $job = $this->resolveApplicationInfo($jobUrl, $job);
 
                 $identity = self::jobIdentity($job);
 
@@ -723,6 +765,62 @@ TXT;
             (int) $status,
             $exception,
         );
+    }
+
+    /**
+     * Adds application metadata for supported job-detail pages.
+     *
+     * @param list<array<string, mixed>> $jobs
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function enrichApplicationInfo(string $sourceUrl, array $jobs): array
+    {
+        foreach ($jobs as $index => $job) {
+            $jobUrl = $job['link'] ?? null;
+
+            if (!\is_string($jobUrl) || '' === trim($jobUrl)) {
+                if (1 !== \count($jobs)) {
+                    continue;
+                }
+
+                $jobUrl = $sourceUrl;
+            }
+
+            $jobs[$index] = $this->resolveApplicationInfo($jobUrl, $job);
+        }
+
+        return $jobs;
+    }
+
+    /**
+     * @param array<string, mixed> $job
+     *
+     * @return array<string, mixed>
+     */
+    private function resolveApplicationInfo(string $jobUrl, array $job): array
+    {
+        if (!$this->phenixApplicationInfoResolver->supports($jobUrl)) {
+            return $job;
+        }
+
+        $jobUrl = $this->urlValidator->validate($jobUrl);
+
+        foreach ([
+            'application_method',
+            'application_email',
+            'application_email_subject',
+            'application_email_body',
+            'application_url',
+        ] as $field) {
+            unset($job[$field]);
+        }
+
+        foreach ($this->phenixApplicationInfoResolver->resolve($jobUrl) as $field => $value) {
+            $job[$field] = ContentSanitizer::sanitizeValue($value);
+        }
+
+        return $job;
     }
 
     private static function sameSiteHost(string $first, string $second): bool

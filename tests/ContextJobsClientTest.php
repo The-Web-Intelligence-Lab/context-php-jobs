@@ -18,6 +18,7 @@ use WIL\ContextJobs\Quota\QuotaTracker;
 use WIL\ContextJobs\Tests\Support\FakeScrapeRequester;
 use WIL\ContextJobs\Tests\Support\FakeSiteMapRequester;
 use WIL\ContextJobs\Tests\Support\FakeCamerIndJobsProvider;
+use WIL\ContextJobs\Tests\Support\FakePhenixApplicationInfoResolver;
 use WIL\ContextJobs\Tests\Support\MapResponseFactory;
 use WIL\ContextJobs\Tests\Support\ScrapeResponseFactory;
 use WIL\ContextJobs\Transport\ScrapeRequesterInterface;
@@ -66,6 +67,57 @@ final class ContextJobsClientTest extends TestCase
         self::assertSame(5, $client->getQuotaTracker()->remaining());
         self::assertCount(1, $warnings);
         self::assertSame('https://8.8.8.8/jobs', $requester->calls[0]['url']);
+    }
+
+    public function testExtractJobsEnrichesPhenixJobsWithApplicationMetadata(): void
+    {
+        $url = 'https://emploi.phenixdor.tech/fr/jobs/gestionnaire-assurances-123';
+        $requester = new FakeScrapeRequester(ScrapeResponseFactory::success(data: ['jobs' => [[
+            'title' => 'Gestionnaire de Production',
+            'application_email' => 'incorrect@phenixdor.tech',
+            'link' => $url,
+        ]]]));
+        $resolver = new FakePhenixApplicationInfoResolver([
+            'application_method' => 'email',
+            'application_email' => 'rh@example.com',
+            'application_email_subject' => 'Candidature - Gestionnaire',
+        ]);
+        $client = new ContextJobsClient(
+            requester: $requester,
+            phenixApplicationInfoResolver: $resolver,
+        );
+
+        $jobs = $client->extractJobs($url);
+
+        self::assertSame('email', $jobs[0]['application_method']);
+        self::assertSame('rh@example.com', $jobs[0]['application_email']);
+        self::assertSame('Candidature - Gestionnaire', $jobs[0]['application_email_subject']);
+        self::assertSame([$url], $resolver->calls);
+    }
+
+    public function testExtractJobsDoesNotKeepUnverifiedEmailForExternalPhenixApplications(): void
+    {
+        $url = 'https://emploi.phenixdor.tech/fr/jobs/gestionnaire-bancaire-123';
+        $requester = new FakeScrapeRequester(ScrapeResponseFactory::success(data: ['jobs' => [[
+            'title' => 'Gestionnaire bancaire',
+            'application_method' => 'email',
+            'application_email' => 'general-contact@phenixdor.tech',
+            'link' => $url,
+        ]]]));
+        $resolver = new FakePhenixApplicationInfoResolver([
+            'application_method' => 'external',
+            'application_url' => 'https://www.linkedin.com/jobs/view/123',
+        ]);
+        $client = new ContextJobsClient(
+            requester: $requester,
+            phenixApplicationInfoResolver: $resolver,
+        );
+
+        $jobs = $client->extractJobs($url);
+
+        self::assertSame('external', $jobs[0]['application_method']);
+        self::assertSame('https://www.linkedin.com/jobs/view/123', $jobs[0]['application_url']);
+        self::assertArrayNotHasKey('application_email', $jobs[0]);
     }
 
     public function testExtractJobsHandlesScrapeResponseWithoutOptionalKeyMetadata(): void

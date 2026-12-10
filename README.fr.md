@@ -190,6 +190,16 @@ use WIL\ContextJobs\Security\ExportPathGuard;
 $exporter = new DataExporter(new ExportPathGuard(__DIR__.'/exports'));
 ```
 
+Les offres contiennent aussi les métadonnées de candidature lorsque la source
+les expose : `application_method`, `application_email`,
+`application_email_subject`, `application_email_body`,
+`application_instructions` et `application_url`. Pour les fiches Phenix, le
+package lit la route de candidature du site puis inspecte sa redirection sans
+la suivre. Il récupère ainsi les détails d'un `mailto:` propre à l'offre ou
+enregistre une destination HTTP(S) externe ; il n'envoie aucune candidature et
+n'ouvre aucun client mail. Une adresse générale de contact du site n'est pas
+prise pour le destinataire d'une candidature.
+
 ## Quotas et limitation de débit
 
 Le client suit les crédits renvoyés par le SDK. Il émet un avertissement quand

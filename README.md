@@ -120,6 +120,15 @@ use WIL\ContextJobs\Security\ExportPathGuard;
 $exporter = new DataExporter(new ExportPathGuard(__DIR__.'/exports'));
 ```
 
+Job results also include application metadata when the source exposes it:
+`application_method`, `application_email`, `application_email_subject`,
+`application_email_body`, `application_instructions`, and `application_url`.
+For Phenix job-detail pages, the package reads the first-party application
+route and inspects its redirect without following it. This resolves job-specific
+`mailto:` details or records an external HTTP(S) destination; it never submits
+an application or opens an email client. General site contact addresses are
+not treated as job application recipients.
+
 ### Input scope
 
 The package is not limited to the job boards listed below. `extractJobs()`
