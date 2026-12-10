@@ -1,5 +1,8 @@
 # Privacy / Confidentialité
 
+> **Context.dev supports this work** through its ambassador program. This package calls Context.dev to extract structured job listings from rendered pages. New Context.dev accounts get **25% off for 6 months** with the code `DAVIS25OFF` or [this link](https://link.context.dev/davis-jerry).
+
+
 ## Data handled / Données traitées
 
 This package does not add telemetry or analytics. The URL passed to

@@ -1,5 +1,8 @@
 # Contributing / Contribuer
 
+> **Context.dev supports this work** through its ambassador program. This package calls Context.dev to extract structured job listings from rendered pages. New Context.dev accounts get **25% off for 6 months** with the code `DAVIS25OFF` or [this link](https://link.context.dev/davis-jerry).
+
+
 ## Development setup / Configuration
 
 Requirements: PHP 8.1 or later and Composer.
