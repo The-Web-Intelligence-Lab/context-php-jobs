@@ -129,6 +129,29 @@ route and inspects its redirect without following it. This resolves job-specific
 an application or opens an email client. General site contact addresses are
 not treated as job application recipients.
 
+### Structure changes and resilience
+
+Generic extraction relies on Context.dev's schema-guided JSON output rather
+than brittle selectors. A site may change its HTML and still return the same
+job fields when the page content remains understandable. The package validates
+the response, preserves successful fields, and either returns an empty list
+with a warning or raises `ExtractionFailedException` for malformed responses;
+it does not silently fabricate missing data.
+
+Use `scrape()` with `includeMarkdown: true`, `waitFor`, and `maxAgeMs: 0` to
+inspect a changed page. The returned response exposes Context.dev page metadata
+and Markdown; the SDK also supports HTML, screenshots, and custom `parse`
+rules, but those formats are not currently exposed by this wrapper. Custom
+`parse` rules can be useful when a stable CSS structure exists, but JSON Schema
+is the preferred fallback because it describes the fields semantically instead
+of depending on a specific DOM layout.
+
+Direct integrations such as CamerInd and Phenix are intentionally narrower:
+they depend on a public API, route, or redirect contract. When that contract
+changes, the resolver fails explicitly and the generic extraction path remains
+available. A failed direct adapter should be fixed or disabled rather than
+silently returning guessed application details.
+
 ### Input scope
 
 The package is not limited to the job boards listed below. `extractJobs()`

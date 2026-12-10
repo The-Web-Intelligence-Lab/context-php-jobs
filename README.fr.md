@@ -200,6 +200,31 @@ enregistre une destination HTTP(S) externe ; il n'envoie aucune candidature et
 n'ouvre aucun client mail. Une adresse générale de contact du site n'est pas
 prise pour le destinataire d'une candidature.
 
+### Changements de structure et résilience
+
+L'extraction générique repose sur la sortie JSON guidée par schéma de
+Context.dev plutôt que sur des sélecteurs fragiles. Le HTML d'un site peut
+changer tout en conservant les mêmes champs d'offre lorsque son contenu reste
+compréhensible. Le package valide la réponse, conserve les champs réussis et
+retourne une liste vide avec un avertissement ou lève une
+`ExtractionFailedException` pour une réponse malformée ; il n'invente jamais
+les données manquantes.
+
+Utilisez `scrape()` avec `includeMarkdown: true`, `waitFor` et `maxAgeMs: 0`
+pour inspecter une page ayant changé. La réponse expose les métadonnées et le
+Markdown Context.dev ; le SDK prend aussi en charge le HTML, les captures
+d'écran et les règles `parse` personnalisées, mais ces formats ne sont pas
+encore exposés par ce package. Ces règles sont utiles lorsqu'une structure CSS
+stable existe, mais le JSON Schema reste le meilleur repli : il décrit les
+champs de façon sémantique au lieu de dépendre d'une disposition DOM précise.
+
+Les intégrations directes comme CamerInd et Phenix sont volontairement plus
+étroites : elles dépendent d'une API publique, d'une route ou d'un contrat de
+redirection. Quand ce contrat change, le résolveur échoue explicitement et le
+chemin d'extraction générique reste disponible. Un adaptateur direct en échec
+doit être corrigé ou désactivé plutôt que de deviner des informations de
+candidature.
+
 ## Quotas et limitation de débit
 
 Le client suit les crédits renvoyés par le SDK. Il émet un avertissement quand
