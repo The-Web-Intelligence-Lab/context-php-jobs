@@ -146,28 +146,33 @@ rules, but those formats are not currently exposed by this wrapper. Custom
 is the preferred fallback because it describes the fields semantically instead
 of depending on a specific DOM layout.
 
-Direct integrations such as CamerInd and Phenix are intentionally narrower:
-they depend on a public API, route, or redirect contract. When that contract
-changes, the resolver fails explicitly and the generic extraction path remains
-available. A failed direct adapter should be fixed or disabled rather than
-silently returning guessed application details.
+Direct integrations such as CamerInd and Phenix are optional optimizations for
+known public contracts, not a list of supported sites. CamerInd additionally
+has a public HTML/JSON-LD fallback: after a direct extraction failure or empty
+response, the client can read server-rendered offer pages and follow public
+offer links. Its user-agent is explicit and configurable; the fallback does
+not bypass authentication or impersonate a search crawler.
 
 ### Input scope
 
-The package is not limited to the job boards listed below. `extractJobs()`
+The package has no closed list of supported job boards. `extractJobs()`
 accepts any public HTTP(S) URL and analyzes only that page.
 `extractJobsFromSite()` normally asks Context.dev to map relevant URLs, then
-extracts jobs from up to `maxPages` mapped pages. The default is 10 pages; the
-maximum is 100. Its default topic search can be replaced, and `urlRegex` /
-`excludeUrlRegex` can narrow the URLs. CamerInd has a built-in provider for its
-public search and offer pages; see below.
+extracts jobs from up to `maxPages` pages. The default is 10 pages; the maximum
+is 100. While extracting a page, the package also follows visible pagination
+URLs returned by Context.dev (`next_page_url` / `pagination_urls`) until this
+same budget is reached. Its default topic search can be replaced, and
+`urlRegex` / `excludeUrlRegex` can narrow the URLs. Site-specific providers are
+used only when they provide a more reliable public extraction path; the
+generic Context.dev route remains available for every public site.
 
 ### CamerInd search and offer pages
 
 CamerInd renders its search results in JavaScript and exposes the public job
 data through its application API. The package uses that API directly instead of
-scraping the page shell with Context.dev. This works for both a search URL and
-an individual offer URL:
+scraping the page shell with Context.dev. If that route changes or returns no
+data, the public HTML/JSON-LD fallback handles server-rendered offer pages and
+offer links. This works for both a search URL and an individual offer URL:
 
 ```php
 $jobs = $client->extractJobsFromSite(
@@ -204,10 +209,10 @@ extracted, the package emits a warning recommending that you inspect the page
 title, headings, and Markdown. A canonical URL alone may still echo the
 requested URL even when the site rendered its home/fallback page.
 
-The site method performs one JSON scrape per mapped page. Mapping costs 1
-credit, or 2 when topic search is enabled; each structured extraction currently
-costs 5 credits. With the default topic search and 10 pages, budget up to 52
-credits per call. Set a smaller `maxPages` when testing.
+The site method performs one structured JSON+Markdown scrape per discovered
+page. Mapping costs 1 credit, or 2 when topic search is enabled; each structured
+extraction currently costs 5 credits. With the default topic search and 10
+pages, budget up to 52 credits per call. Set a smaller `maxPages` when testing.
 
 ```php
 $jobs = $client->extractJobsFromSite(
@@ -341,26 +346,18 @@ try {
 }
 ```
 
-## Live checks
+## Compatibilité
 
-Field-level smoke-test results from December 9, 2026. Results vary by URL and
-run; non-empty descriptions are not necessarily full job descriptions:
+Le package est conçu pour les sites publics contenant des offres d’emploi, sans
+liste fermée de domaines supportés. Context.dev fournit l’extraction sémantique
+générique ; le routeur complète cette extraction avec la pagination visible,
+les liens SSR/Markdown et les adaptateurs spécifiques lorsqu’une intégration
+directe est nécessaire.
 
-| Site | Result | Tested URL |
-| ---- | ------ | ---------- |
-| Indeed | 15 records; descriptions 15/15; explicit salaries 14/15 | `https://www.indeed.com/q-Software-Engineer-Remote-jobs.html` |
-| Welcome to the Jungle | 20 records; descriptions 20/20, but the first two were only contract/remote labels; explicit salaries 12/20 | `https://www.welcometothejungle.com/fr/pages/emploi-fonction-publique` |
-| Emploi.cm | 9 records; descriptions 9/9; explicit salaries 0/9 | `https://www.emploi.cm/` |
-| LinkedIn | Context.dev Web Search returned 5 publicly indexed individual job URLs for `site:linkedin.com/jobs/view/ inurl:jobs/view "Software Engineer" "United States"`; listing extraction was not tested. Search results may be stale. | Public search results only; no private pages were accessed. |
-
-The site-mapping flow was also tested on Emploi.cm: 3 mapped pages returned 8
-job records. The API marked the map partial, so this is not an exhaustive site
-count. The sampled records had descriptions and no stated salary; the run used
-17 credits.
-
-An earlier test of Welcome to the Jungle's generic `/fr/jobs` page returned no
-records. The two salary ranges sampled on the category page matched its visible
-listing text. Salary values are not independently validated for every result.
+Les résultats peuvent varier selon l’accessibilité publique du site, son rendu
+JavaScript, ses protections et la qualité des liens de pagination exposés. Le
+package signale les cartes partielles et les extractions vides au lieu de
+présenter un résultat comme exhaustif sans preuve.
 
 Always review the target site's Terms of Service and applicable laws (e.g. GDPR
 for personal data) before scraping, and keep request rates reasonable.

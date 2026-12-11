@@ -49,7 +49,7 @@ final class DataExporterTest extends TestCase
 
         self::assertStringContainsString('"title": "Engineer"', $exporter->toJson($jobs));
         $csvRows = explode("\n", $exporter->toCsv($jobs));
-        $csvData = str_getcsv($csvRows[1]);
+        $csvData = str_getcsv($csvRows[1], ',', '"', '\\');
 
         self::assertSame(['php', 'remote'], json_decode($csvData[6], true, flags: JSON_THROW_ON_ERROR));
     }

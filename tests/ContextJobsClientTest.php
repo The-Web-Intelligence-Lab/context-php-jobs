@@ -235,6 +235,34 @@ final class ContextJobsClientTest extends TestCase
         self::assertSame(12, $client->getQuotaTracker()->snapshot()['creditsConsumed']);
     }
 
+    public function testExtractJobsFromSiteFollowsPaginationReturnedByAResultsPage(): void
+    {
+        $firstPage = ScrapeResponseFactory::success(data: [
+            'jobs' => [['title' => 'Page one role', 'link' => 'https://8.8.8.8/jobs/1']],
+            'next_page_url' => 'https://8.8.8.8/jobs?page=2',
+        ]);
+        $secondPage = ScrapeResponseFactory::success(data: [
+            'jobs' => [['title' => 'Page two role', 'link' => 'https://8.8.8.8/jobs/2']],
+        ]);
+        $scrapeRequester = new FakeScrapeRequester($firstPage, responses: [$firstPage, $secondPage]);
+        $mapRequester = new FakeSiteMapRequester(MapResponseFactory::success(
+            urls: ['https://8.8.8.8/jobs'],
+            creditsRemaining: 98,
+        ));
+        $client = new ContextJobsClient(
+            requester: $scrapeRequester,
+            siteMapRequester: $mapRequester,
+        );
+
+        $jobs = $client->extractJobsFromSite('https://8.8.8.8/', maxPages: 2);
+
+        self::assertSame(['Page one role', 'Page two role'], array_column($jobs, 'title'));
+        self::assertSame([
+            'https://8.8.8.8/jobs',
+            'https://8.8.8.8/jobs?page=2',
+        ], array_column($scrapeRequester->calls, 'url'));
+    }
+
     public function testExtractJobsFromSiteUsesCamerIndProviderWithoutMappingOrContextCredits(): void
     {
         $provider = new FakeCamerIndJobsProvider([[

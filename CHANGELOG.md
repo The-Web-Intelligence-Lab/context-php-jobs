@@ -2,6 +2,49 @@
 
 Notable changes to this project are documented here.
 
+## [Unreleased]
+
+### Added
+
+- Add a public CamerInd HTML/JSON-LD fallback for direct extraction failures
+  and unexpected empty responses.
+- Add injectable HTML fallback transport and tests for offer pages and listing
+  page link discovery.
+- Follow visible generic pagination links discovered in Context.dev Markdown,
+  including `rel="next"`, translated next/previous labels, and common page URL
+  patterns, within the configured `maxPages` budget.
+- Add a generic pagination discovery strategy that normalizes relative URLs,
+  removes fragments, deduplicates links, and supports Markdown and HTML anchor
+  formats.
+
+### Changed
+
+- Treat `maxPages` as the total budget for mapped and pagination-discovered
+  pages, rather than only the initial URL-map results.
+- Prioritize the requested entry URL and first pagination page before later
+  pages when Context.dev returns mapped URLs out of order.
+- Request Markdown alongside structured JSON during site extraction so visible
+  pagination can be discovered even when the model does not return pagination
+  metadata.
+- Clarify that the package has no closed list of supported job boards and that
+  CamerInd/Phenix are reliability optimizations over the generic route.
+
+### Fixed
+
+- Prevent pagination links from leaving the mapped host or bypassing the
+  package's public-URL validation.
+- Remove PHPUnit's local no-coverage runner warning by keeping coverage output
+  attached to the explicit `composer coverage` command.
+- Fix PHP 8.5 deprecations in the test suite for `str_getcsv()` and
+  `DATE_RFC7231`.
+
+### Validation
+
+- Add regression coverage for generic pagination traversal, link discovery,
+  CamerInd JSON-LD extraction, and listing-page offer-link discovery.
+- PHPUnit: 66 tests and 192 assertions pass locally.
+- PHPStan: clean.
+
 ## [0.3.0] - 2026-12-10
 
 ### Added

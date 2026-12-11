@@ -68,21 +68,25 @@ $siteJobs = $client->extractJobsFromSite('https://www.emploi.cm/', maxPages: 10)
 
 ### Périmètre des URL
 
-Le package n'est pas limité aux sites d'emploi listés plus bas.
+Le package n'a pas de liste fermée de sites d'emploi supportés.
 `extractJobs()` accepte toute URL HTTP(S) publique et analyse uniquement cette
 page. `extractJobsFromSite()` demande normalement à Context.dev de mapper les
-URL pertinentes, puis extrait les offres sur jusqu'à `maxPages` pages mappées.
-La valeur par défaut est 10 pages et le maximum 100. La recherche thématique
+URL pertinentes, puis extrait les offres sur jusqu'à `maxPages` pages découvertes.
+La valeur par défaut est 10 pages et le maximum 100. Les liens visibles de
+pagination sont également suivis jusqu'à cette limite. La recherche thématique
 par défaut peut être remplacée ; `urlRegex` et `excludeUrlRegex` permettent de
-filtrer les URL. CamerInd dispose d'un fournisseur intégré pour ses pages de
-recherche et d'offres ; voir ci-dessous.
+filtrer les URL. Les fournisseurs spécifiques ne sont utilisés que lorsqu'ils
+offrent une voie publique plus fiable ; le parcours générique reste disponible
+pour tout site public.
 
 ### Recherche et offres CamerInd
 
 CamerInd affiche les résultats de recherche en JavaScript et expose les
 données publiques des offres via l'API de son application. Le package utilise
 directement cette API au lieu d'extraire la coquille de page avec Context.dev.
-Cela fonctionne avec une URL de recherche comme avec le lien d'une offre :
+Si cette route change ou ne renvoie aucune donnée, le repli public HTML/JSON-LD
+lit les pages d'offres rendues côté serveur et leurs liens. Cela fonctionne avec
+une URL de recherche comme avec le lien d'une offre :
 
 ```php
 $jobs = $client->extractJobsFromSite(
@@ -122,7 +126,7 @@ extraite, le package émet un avertissement qui recommande d'inspecter le titre,
 les en-têtes et le Markdown de la page. L'URL canonique peut simplement répéter
 l'URL demandée même si le site a rendu sa page d'accueil ou une page de repli.
 
-La méthode de site effectue une extraction JSON par page mappée. Le mapping
+La méthode de site effectue une extraction JSON et Markdown par page découverte. Le mapping
 coûte 1 crédit, ou 2 avec la recherche thématique ; chaque extraction structurée
 coûte actuellement 5 crédits. Avec la recherche par défaut et 10 pages,
 prévoyez jusqu'à 52 crédits par appel. Réduisez `maxPages` pour les essais.
@@ -263,29 +267,14 @@ composer audit
 Les tests ciblent PHP 8.1, 8.2 et 8.3. La couverture minimale des statements
 est de 80 %.
 
-## Vérifications en direct
+## Compatibilité
 
-Résultats de tests des champs effectués le 9 décembre 2026. Les résultats
-varient selon l'URL et l'appel ; une description non vide n'est pas forcément
-une description complète du poste :
-
-| Site | Résultat | URL testée |
-| ---- | -------- | ---------- |
-| Indeed | 15 offres ; descriptions 15/15 ; salaires explicites 14/15 | `https://www.indeed.com/q-Software-Engineer-Remote-jobs.html` |
-| Welcome to the Jungle | 20 offres ; descriptions 20/20, mais les deux premières ne contenaient que le contrat et le télétravail ; salaires explicites 12/20 | `https://www.welcometothejungle.com/fr/pages/emploi-fonction-publique` |
-| Emploi.cm | 9 offres ; descriptions 9/9 ; salaires explicites 0/9 | `https://www.emploi.cm/` |
-| LinkedIn | Context.dev Web Search a renvoyé 5 URL publiques d'offres individuelles pour `site:linkedin.com/jobs/view/ inurl:jobs/view "Software Engineer" "United States"` ; l'extraction des pages n'a pas été testée. Les résultats peuvent être périmés. | Résultats de recherche publics uniquement ; aucune page privée consultée. |
-
-Le flux de mapping a également été testé sur Emploi.cm : 3 pages mappées ont
-renvoyé 8 offres. L'API a marqué la carte comme partielle ; ce résultat ne
-représente donc pas un décompte exhaustif du site. Les offres échantillonnées
-contenaient une description et aucun salaire indiqué ; l'appel a consommé
-17 crédits.
-
-Un premier test de la page générique `/fr/jobs` de Welcome to the Jungle n'a
-renvoyé aucune offre. Les deux salaires vérifiés sur la page catégorie
-correspondaient aux montants affichés. Les autres montants n'ont pas été
-vérifiés individuellement.
+Le package est générique et n'est pas limité à une liste de domaines. Context.dev
+fournit l'extraction sémantique, tandis que le routeur suit les pages de
+pagination visibles et utilise les adaptateurs spécifiques lorsqu'une voie
+publique plus fiable est disponible. Les résultats varient selon le rendu
+JavaScript, les protections et les liens publics exposés par chaque site ; les
+cartes partielles et les extractions vides sont signalées explicitement.
 
 ## Avertissement
 

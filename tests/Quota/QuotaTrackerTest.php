@@ -44,7 +44,7 @@ final class QuotaTrackerTest extends TestCase
         self::assertSame(15.0, QuotaTracker::parseRetryAfter('15'));
         self::assertGreaterThan(
             0,
-            QuotaTracker::parseRetryAfter(gmdate(DATE_RFC7231, time() + 60)),
+            QuotaTracker::parseRetryAfter(gmdate('D, d M Y H:i:s \\G\\M\\T', time() + 60)),
         );
         self::assertNull(QuotaTracker::parseRetryAfter('not a date'));
         self::assertNull(QuotaTracker::parseRetryAfter(null));

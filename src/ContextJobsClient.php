@@ -18,8 +18,11 @@ use WIL\ContextJobs\Security\UrlValidator;
 use WIL\ContextJobs\Transport\ConfigurableScrapeRequesterInterface;
 use WIL\ContextJobs\Transport\CamerIndJobsProvider;
 use WIL\ContextJobs\Transport\CamerIndJobsProviderInterface;
+use WIL\ContextJobs\Transport\CamerIndHtmlJobsProvider;
+use WIL\ContextJobs\Transport\CamerIndHtmlJobsProviderInterface;
 use WIL\ContextJobs\Transport\PhenixApplicationInfoResolver;
 use WIL\ContextJobs\Transport\PhenixApplicationInfoResolverInterface;
+use WIL\ContextJobs\Transport\PaginationLinkDiscoverer;
 use WIL\ContextJobs\Transport\ScrapeRequesterInterface;
 use WIL\ContextJobs\Transport\SiteMapRequesterInterface;
 use WIL\ContextJobs\Transport\SdkSiteMapRequester;
@@ -46,7 +49,11 @@ final class ContextJobsClient
 
     private readonly CamerIndJobsProviderInterface $camerIndJobsProvider;
 
+    private readonly CamerIndHtmlJobsProviderInterface $camerIndHtmlJobsProvider;
+
     private readonly PhenixApplicationInfoResolverInterface $phenixApplicationInfoResolver;
+
+    private readonly PaginationLinkDiscoverer $paginationLinkDiscoverer;
 
     private readonly UrlValidator $urlValidator;
 
@@ -183,6 +190,7 @@ Extract every distinct job listing visible on the page, including paginated prev
 - Extract application instructions and destinations only when they belong to the specific job; never treat general site contact details as application contacts.
 - Normalize dates to ISO 8601 (YYYY-MM-DD) when the page gives a concrete date; otherwise keep the raw text (e.g. "posted 3 days ago").
 - Skip navigation links, ads and non-job content.
+- If the page visibly contains a next-results link or additional pagination links, return their absolute URLs in next_page_url or pagination_urls. Do not return job-detail URLs as pagination URLs.
 TXT;
 
     /**
@@ -192,6 +200,7 @@ TXT;
      * @param ScrapeRequesterInterface|null $requester Optional requester for testing or custom transports.
      * @param SiteMapRequesterInterface|null $siteMapRequester Optional site mapper for testing or custom transports.
      * @param CamerIndJobsProviderInterface|null $camerIndJobsProvider Optional direct provider for CamerInd job listings.
+     * @param CamerIndHtmlJobsProviderInterface|null $camerIndHtmlJobsProvider Public HTML/JSON-LD fallback for CamerInd.
      * @param PhenixApplicationInfoResolverInterface|null $phenixApplicationInfoResolver Optional Phenix application resolver.
      */
     public function __construct(
@@ -204,6 +213,7 @@ TXT;
         bool $blockOnLowQuota = false,
         ?CamerIndJobsProviderInterface $camerIndJobsProvider = null,
         ?PhenixApplicationInfoResolverInterface $phenixApplicationInfoResolver = null,
+        ?CamerIndHtmlJobsProviderInterface $camerIndHtmlJobsProvider = null,
     ) {
         if (null !== $requester && (null !== $sdk || null !== $apiKey)) {
             throw new \InvalidArgumentException('Pass either a custom requester or an SDK client/API key, not both.');
@@ -234,7 +244,9 @@ TXT;
                 : null
         );
         $this->camerIndJobsProvider = $camerIndJobsProvider ?? new CamerIndJobsProvider();
+        $this->camerIndHtmlJobsProvider = $camerIndHtmlJobsProvider ?? new CamerIndHtmlJobsProvider();
         $this->phenixApplicationInfoResolver = $phenixApplicationInfoResolver ?? new PhenixApplicationInfoResolver();
+        $this->paginationLinkDiscoverer = new PaginationLinkDiscoverer();
         $this->urlValidator = new UrlValidator(
             allowedHosts: self::configuredHosts($securityConfig, 'allowList'),
             blockedHosts: self::configuredHosts($securityConfig, 'denyList'),
@@ -377,7 +389,16 @@ TXT;
 
         if ($this->camerIndJobsProvider->supports($url)) {
             $providerSearch = self::DEFAULT_SITE_MAP_SEARCH === $search ? null : $search;
-            $jobs = $this->camerIndJobsProvider->extractJobs($url, $providerSearch, $maxPages);
+
+            try {
+                $jobs = $this->camerIndJobsProvider->extractJobs($url, $providerSearch, $maxPages);
+            } catch (ExtractionFailedException $directException) {
+                $jobs = $this->camerIndHtmlFallback($url, $maxPages, $directException);
+            }
+
+            if ([] === $jobs && $this->camerIndHtmlJobsProvider->supports($url)) {
+                $jobs = $this->camerIndHtmlJobsProvider->extractJobs($url, $maxPages);
+            }
 
             if ([] === $jobs) {
                 \trigger_error(
@@ -433,16 +454,48 @@ TXT;
         $this->assertQuotaAvailable(\count($pageUrls) * QuotaTracker::ESTIMATED_CREDITS_PER_REQUEST);
 
         $jobsByIdentity = [];
+        $queuedUrls = $pageUrls;
+        $seenPageUrls = [];
+        $pageExtractionSchema = self::schemaWithPagination($schema);
 
-        foreach ($pageUrls as $pageUrl) {
+        while ([] !== $queuedUrls && \count($seenPageUrls) < $maxPages) {
+            $pageUrl = array_shift($queuedUrls);
+
+            if (isset($seenPageUrls[$pageUrl])) {
+                continue;
+            }
+
+            $seenPageUrls[$pageUrl] = true;
             $pageResponse = $this->scrape(
                 url: $pageUrl,
-                schema: $schema,
+                schema: $pageExtractionSchema,
                 instructions: $instructions,
+                includeMarkdown: true,
                 waitFor: $waitFor,
                 maxAgeMs: $maxAgeMs,
             );
-            $pageJobs = self::parseJobsFrom($pageResponse, $pageUrl);
+            [$pageJobs, $paginationUrls] = self::parseJobsAndPagination($pageResponse, $pageUrl);
+            $paginationUrls = array_merge(
+                $paginationUrls,
+                $this->paginationLinkDiscoverer->discover($pageResponse->markdown->data ?? '', $pageUrl),
+            );
+
+            foreach ($paginationUrls as $paginationUrl) {
+                $paginationUrl = $this->urlValidator->validate($paginationUrl);
+                $paginationHost = parse_url($paginationUrl, PHP_URL_HOST);
+
+                if (!\is_string($paginationHost) || !self::sameSiteHost($domain, $paginationHost)) {
+                    throw new ExtractionFailedException(\sprintf(
+                        'Context.dev returned a pagination URL outside the mapped site "%s".',
+                        self::safeUrlLabel($url),
+                    ));
+                }
+
+                if (!isset($seenPageUrls[$paginationUrl]) && !in_array($paginationUrl, $queuedUrls, true)) {
+                    $queuedUrls[] = $paginationUrl;
+                }
+            }
+
             $singleJobPage = 1 === \count($pageJobs);
 
             foreach ($pageJobs as $job) {
@@ -475,7 +528,7 @@ TXT;
             \trigger_error(
                 \sprintf(
                     'Context.dev mapped %d page(s) on "%s" but extracted no jobs. Check whether those pages contain job details; try a direct URL, waitFor, or maxAgeMs: 0.',
-                    \count($pageUrls),
+                    \count($seenPageUrls),
                     self::safeUrlLabel($url),
                 ),
                 E_USER_WARNING,
@@ -483,6 +536,31 @@ TXT;
         }
 
         return array_values($jobsByIdentity);
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    private function camerIndHtmlFallback(string $url, int $limit, ExtractionFailedException $directException): array
+    {
+        if (!$this->camerIndHtmlJobsProvider->supports($url)) {
+            throw $directException;
+        }
+
+        try {
+            $jobs = $this->camerIndHtmlJobsProvider->extractJobs($url, $limit);
+        } catch (ExtractionFailedException) {
+            throw $directException;
+        }
+
+        if ([] !== $jobs) {
+            \trigger_error(
+                sprintf('CamerInd direct extraction failed for "%s"; public HTML/JSON-LD fallback was used.', self::safeUrlLabel($url)),
+                E_USER_WARNING,
+            );
+        }
+
+        return $jobs;
     }
 
     /**
@@ -552,6 +630,16 @@ TXT;
      */
     public static function parseJobsFrom(WebScrapeResponse $response, string $url): array
     {
+        [$jobs] = self::parseJobsAndPagination($response, $url);
+
+        return $jobs;
+    }
+
+    /**
+     * @return array{0: list<array<string, mixed>>, 1: list<string>}
+     */
+    private static function parseJobsAndPagination(WebScrapeResponse $response, string $url): array
+    {
         if (!$response->json->requested || false === $response->json->success) {
             throw new ExtractionFailedException(\sprintf(
                 'Context.dev could not produce JSON for "%s" (error: %s, message: %s).',
@@ -582,7 +670,77 @@ TXT;
         /** @var list<array<string, mixed>> $jobs */
         $jobs = \array_values($jobs);
 
-        return (new ContentSanitizer())->sanitizeJobs($jobs);
+        $paginationUrls = [];
+        $paginationCandidates = [];
+
+        if (\is_string($data['next_page_url'] ?? null)) {
+            $paginationCandidates[] = $data['next_page_url'];
+        }
+
+        if (\is_array($data['pagination_urls'] ?? null)) {
+            $paginationCandidates = array_merge($paginationCandidates, $data['pagination_urls']);
+        }
+
+        foreach ($paginationCandidates as $candidate) {
+            if (!\is_string($candidate) || '' === trim($candidate)) {
+                continue;
+            }
+
+            $candidate = trim($candidate);
+
+            if (!filter_var($candidate, FILTER_VALIDATE_URL)) {
+                $candidate = self::resolveUrl($url, $candidate);
+            }
+
+            if (null !== $candidate && !in_array($candidate, $paginationUrls, true)) {
+                $paginationUrls[] = $candidate;
+            }
+        }
+
+        return [(new ContentSanitizer())->sanitizeJobs($jobs), $paginationUrls];
+    }
+
+    /** @param array<string, mixed> $schema */
+    private static function schemaWithPagination(array $schema): array
+    {
+        $schema['properties'] ??= [];
+
+        if (!\is_array($schema['properties'])) {
+            return $schema;
+        }
+
+        $schema['properties']['next_page_url'] = [
+            'type' => ['string', 'null'],
+            'description' => 'Absolute URL of the next results page, if one is visibly available.',
+        ];
+        $schema['properties']['pagination_urls'] = [
+            'type' => 'array',
+            'items' => ['type' => 'string'],
+            'description' => 'Absolute URLs of additional visible results pages, excluding job-detail links.',
+        ];
+
+        return $schema;
+    }
+
+    private static function resolveUrl(string $baseUrl, string $relativeUrl): ?string
+    {
+        if ('' === $relativeUrl || str_starts_with($relativeUrl, '#')) {
+            return null;
+        }
+
+        $base = parse_url($baseUrl);
+
+        if (!\is_array($base) || !\is_string($base['scheme'] ?? null) || !\is_string($base['host'] ?? null)) {
+            return null;
+        }
+
+        if (str_starts_with($relativeUrl, '/')) {
+            return $base['scheme'] . '://' . $base['host'] . $relativeUrl;
+        }
+
+        $path = rtrim(dirname((string) ($base['path'] ?? '/')), '/') . '/' . $relativeUrl;
+
+        return $base['scheme'] . '://' . $base['host'] . '/' . ltrim($path, '/');
     }
 
     /**
@@ -674,8 +832,9 @@ TXT;
      */
     private function mappedPageUrls(WebMapURLsResponse $response, string $domain, string $url, int $maxPages): array
     {
-        $pageUrls = [];
+        $mappedCandidates = [];
         $seenUrls = [];
+        $order = 0;
 
         foreach ($response->urls as $mappedPage) {
             $mappedUrl = $this->urlValidator->validate($mappedPage->url);
@@ -693,14 +852,44 @@ TXT;
             }
 
             $seenUrls[$mappedUrl] = true;
-            $pageUrls[] = $mappedUrl;
+            $mappedCandidates[] = [
+                'url' => $mappedUrl,
+                'priority' => self::mappedUrlPriority($mappedUrl, $url),
+                'order' => $order++,
+            ];
+        }
 
-            if (\count($pageUrls) >= $maxPages) {
-                break;
+        usort($mappedCandidates, static function (array $first, array $second): int {
+            return ($first['priority'] <=> $second['priority'])
+                ?: ($first['order'] <=> $second['order']);
+        });
+
+        return array_column(array_slice($mappedCandidates, 0, $maxPages), 'url');
+    }
+
+    private static function mappedUrlPriority(string $mappedUrl, string $requestedUrl): int
+    {
+        if (rtrim($mappedUrl, '/') === rtrim($requestedUrl, '/')) {
+            return 0;
+        }
+
+        $query = parse_url($mappedUrl, PHP_URL_QUERY);
+        $parameters = [];
+        parse_str(\is_string($query) ? $query : '', $parameters);
+
+        foreach (['page', 'p', 'pg'] as $key) {
+            if (isset($parameters[$key]) && is_numeric($parameters[$key])) {
+                return 10 + (int) $parameters[$key];
             }
         }
 
-        return $pageUrls;
+        $path = parse_url($mappedUrl, PHP_URL_PATH);
+
+        if (\is_string($path) && 1 === preg_match('~/page/(\d+)(?:/|$)~i', $path, $matches)) {
+            return 10 + (int) $matches[1];
+        }
+
+        return 5;
     }
 
     private static function validateScrapeOptions(int|string|null $waitFor, ?int $maxAgeMs): void
