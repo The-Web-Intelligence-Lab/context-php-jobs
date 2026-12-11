@@ -44,6 +44,8 @@ Notable changes to this project are documented here.
   CamerInd JSON-LD extraction, and listing-page offer-link discovery.
 - PHPUnit: 66 tests and 192 assertions pass locally.
 - PHPStan: clean.
+- Add a GitHub Actions release workflow that verifies tagged releases before
+  publishing the GitHub Release automatically.
 
 ## [0.3.0] - 2026-12-10
 

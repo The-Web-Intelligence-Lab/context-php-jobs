@@ -267,6 +267,22 @@ composer audit
 Les tests ciblent PHP 8.1, 8.2 et 8.3. La couverture minimale des statements
 est de 80 %.
 
+## Releases
+
+Les releases sont publiées automatiquement lorsqu'un tag respectant la version
+sémantique est poussé :
+
+```bash
+git tag -a v0.5.0 -m "v0.5.0"
+git push origin v0.5.0
+```
+
+Le workflow vérifie la matrice PHP, la couverture, PHPStan, PHP-CS-Fixer et les
+vulnérabilités des dépendances avant de créer la release GitHub. Pour publier
+automatiquement les nouvelles versions sur Packagist, configurez une seule fois
+le webhook GitHub Packagist dans les réglages du package. Packagist actualisera
+ensuite le package à chaque nouveau tag GitHub.
+
 ## Compatibilité
 
 Le package est générique et n'est pas limité à une liste de domaines. Context.dev

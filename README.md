@@ -376,6 +376,22 @@ composer audit
 See [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md), and
 [PRIVACY.md](PRIVACY.md) for project policies.
 
+## Releases
+
+Releases are published automatically when a semantic-version tag is pushed:
+
+```bash
+git tag -a v0.5.0 -m "v0.5.0"
+git push origin v0.5.0
+```
+
+The release workflow runs the test matrix, coverage, PHPStan, PHP-CS-Fixer, and
+the dependency audit before creating the GitHub Release. To publish updates to
+Packagist automatically, configure the repository webhook in Packagist once:
+`Settings > Webhooks > Add webhook`, using the Packagist GitHub webhook URL and
+the repository's Packagist package configuration. Packagist then refreshes the
+package when the GitHub tag is created.
+
 ## Disclaimer
 
 This package is provided **as-is**, without warranty of any kind, express or implied.
