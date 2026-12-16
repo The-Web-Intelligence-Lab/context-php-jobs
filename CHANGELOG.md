@@ -2,6 +2,11 @@
 
 Notable changes to this project are documented here.
 
+## [0.4.1] - 2026-12-16
+### Changed
+- Update the development lock to Context.dev PHP SDK 2.61.0, keeping the existing Composer constraint.
+- Adapt test fixtures to the new Changes, Network and Map cache metadata fields. No changes to the public extraction API.
+
 ## [0.4.0] - 2026-12-11
 
 ### Added

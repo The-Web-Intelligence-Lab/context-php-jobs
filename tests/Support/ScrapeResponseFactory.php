@@ -7,6 +7,7 @@ namespace WIL\ContextJobs\Tests\Support;
 use ContextDev\Web\WebScrapeResponse;
 use ContextDev\Web\WebScrapeResponse\Bytes;
 use ContextDev\Web\WebScrapeResponse\CacheMetadata;
+use ContextDev\Web\WebScrapeResponse\Changes;
 use ContextDev\Web\WebScrapeResponse\Highlights;
 use ContextDev\Web\WebScrapeResponse\HTML;
 use ContextDev\Web\WebScrapeResponse\Images;
@@ -14,6 +15,7 @@ use ContextDev\Web\WebScrapeResponse\Json;
 use ContextDev\Web\WebScrapeResponse\KeyMetadata;
 use ContextDev\Web\WebScrapeResponse\Markdown;
 use ContextDev\Web\WebScrapeResponse\Metadata;
+use ContextDev\Web\WebScrapeResponse\Network;
 use ContextDev\Web\WebScrapeResponse\Parsed;
 use ContextDev\Web\WebScrapeResponse\Product;
 use ContextDev\Web\WebScrapeResponse\Screenshot;
@@ -28,7 +30,16 @@ final class ScrapeResponseFactory
         ?int $creditsRemaining = null,
         int $creditsConsumed = 1,
     ): WebScrapeResponse {
+        $extra = [];
+        if (class_exists(Changes::class)) {
+            $extra['changes'] = Changes::with(data: null, requested: false, success: null);
+        }
+        if (class_exists(Network::class)) {
+            $extra['network'] = Network::with(data: null, requested: false, success: null);
+        }
+
         return WebScrapeResponse::with(
+            ...$extra,
             bytes: Bytes::with(data: null, requested: false, success: null),
             cacheMetadata: CacheMetadata::with(ageMs: 0, status: 'miss'),
             highlights: Highlights::with(data: null, requested: false, success: null),
