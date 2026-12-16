@@ -8,16 +8,16 @@
     "packages": [
         {
             "name": "context-dev/context-dev-php",
-            "version": "v2.53.2",
+            "version": "v2.61.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/context-dot-dev/context-php-sdk.git",
-                "reference": "4e1ecd00dff57ccfb76c64d36b3bf5fba1f6b6a8"
+                "reference": "223603b1f6a4ab7d380587d2048500caca5bb595"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/context-dot-dev/context-php-sdk/zipball/4e1ecd00dff57ccfb76c64d36b3bf5fba1f6b6a8",
-                "reference": "4e1ecd00dff57ccfb76c64d36b3bf5fba1f6b6a8",
+                "url": "https://api.github.com/repos/context-dot-dev/context-php-sdk/zipball/223603b1f6a4ab7d380587d2048500caca5bb595",
+                "reference": "223603b1f6a4ab7d380587d2048500caca5bb595",
                 "shasum": ""
             },
             "require": {
@@ -56,10 +56,10 @@
             "description": "Context Dev PHP SDK",
             "support": {
                 "issues": "https://github.com/context-dot-dev/context-php-sdk/issues",
-                "source": "https://github.com/context-dot-dev/context-php-sdk/tree/v2.53.2"
+                "source": "https://github.com/context-dot-dev/context-php-sdk/tree/v2.61.0"
             },
-            "time": "2026-12-09T06:56:58+00:00",
-            "published-time": "2026-12-09T06:58:10+00:00"
+            "time": "2026-12-16T05:09:19+00:00",
+            "published-time": "2026-12-16T05:10:17+00:00"
         },
         {
             "name": "guzzlehttp/guzzle",
